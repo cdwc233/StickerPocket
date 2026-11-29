@@ -1,0 +1,24 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+app/build
+
+# Local data and generated files
+/.tmp/
+/dist/
+/desktop/data/
+**/bin/
+**/obj/
+**/node_modules/
+**/__pycache__/
+*.pyc
+
+# Agent workspaces (not part of the project)
+/.workbuddy/
+/.screenshots/

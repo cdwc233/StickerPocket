@@ -1,0 +1,1265 @@
+<Page
+    x:Class="StickerPocket.Views.LibraryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:StickerPocket.Core"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <DataTemplate x:Key="ImportCandidateTemplate" x:DataType="core:LibraryItem">
+            <Border Width="124" Padding="8" CornerRadius="10"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <StackPanel Spacing="4">
+                    <Image Height="84" Source="{x:Bind Thumbnail}" Stretch="Uniform"
+                        AutomationProperties.Name="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}" />
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock FontSize="11" Text="{x:Bind TypeLabel}" />
+                        <TextBlock Grid.Column="1" FontSize="11" Text="{x:Bind Dimensions}" HorizontalAlignment="Right" />
+                    </Grid>
+                    <TextBlock FontSize="11" Text="{x:Bind FullTagSummary}"
+                        ToolTipService.ToolTip="{x:Bind FullTagSummary}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock FontSize="11" MinHeight="16" Text="{x:Bind OcrText}"
+                        ToolTipService.ToolTip="{x:Bind OcrText}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <Style x:Key="MemeGridItemStyle" TargetType="GridViewItem">
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        </Style>
+    </Page.Resources>
+
+    <Grid
+        x:Name="Root"
+        Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+        PreviewKeyDown="OnRootPreviewKeyDown">
+        <NavigationView
+            x:Name="NavView"
+            AlwaysShowHeader="False"
+            CompactPaneLength="48"
+            IsBackButtonVisible="Collapsed"
+            IsPaneOpen="True"
+            IsPaneToggleButtonVisible="True"
+            IsSettingsVisible="False"
+            IsTitleBarAutoPaddingEnabled="False"
+            OpenPaneLength="220"
+            PaneDisplayMode="Left"
+            SelectionChanged="OnNavigationSelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="导入" Tag="import">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE896;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="表情库" Tag="library">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8A9;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="在线搜索" Tag="online">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE721;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="设置" Tag="settings">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="关于" Tag="about">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE946;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <NavigationView.Content>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <InfoBar
+                        x:Name="NoticeBar"
+                        Grid.Row="0"
+                        Margin="28,12,28,0"
+                        IsClosable="True"
+                        IsOpen="False"
+                        Severity="Informational" />
+
+                    <Border
+                        x:Name="SyncBanner"
+                        Grid.Row="1"
+                        Margin="28,12,28,0"
+                        Padding="14"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Visibility="Collapsed">
+                        <StackPanel Spacing="4">
+                            <TextBlock
+                                x:Name="SyncTitle"
+                                FontWeight="SemiBold"
+                                Text="正在同步…" />
+                            <TextBlock
+                                x:Name="SyncDetail"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <ProgressBar
+                                x:Name="SyncProgressBar"
+                                Margin="0,4,0,0"
+                                IsIndeterminate="True" />
+                        </StackPanel>
+                    </Border>
+
+                    <Grid Grid.Row="2">
+                        <Grid x:Name="ImportView" Visibility="Collapsed">
+                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <Grid Margin="28,20,28,24">
+                                    <StackPanel Spacing="18">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock FontSize="24" FontWeight="SemiBold" Text="导入表情" />
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="16">
+                                        <Border
+                                            Padding="20"
+                                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="16">
+                                                <Grid ColumnSpacing="14">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Image
+                                                        Width="44"
+                                                        Height="44"
+                                                        VerticalAlignment="Center">
+                                                        <Image.Source>
+                                                            <SvgImageSource UriSource="ms-appx:///Assets/Brands/qq.svg" />
+                                                        </Image.Source>
+                                                    </Image>
+
+                                                    <StackPanel
+                                                        Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        Spacing="4">
+                                                        <TextBlock FontSize="17" FontWeight="SemiBold" Text="QQ 表情" />
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="收藏与表情包统一导入；电脑 QQ 仅支持收藏"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+
+                                                    <StackPanel
+                                                        Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        Orientation="Horizontal"
+                                                        Spacing="8">
+                                                        <Button
+                                                            x:Name="PhoneImportButton"
+                                                            Click="OnPhoneImportClick"
+                                                            Style="{StaticResource AccentButtonStyle}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                                                <TextBlock Text="导入手机 QQ" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                        <Button
+                                                            x:Name="PcQqButton"
+                                                            Click="OnPcQqClick"
+                                                            Style="{StaticResource AccentButtonStyle}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                                                <TextBlock Text="导入电脑 QQ" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+
+                                            <Border
+                                                Padding="20"
+                                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="16">
+                                                <Grid ColumnSpacing="14">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Image
+                                                        Width="44"
+                                                        Height="44"
+                                                        VerticalAlignment="Center">
+                                                        <Image.Source>
+                                                            <SvgImageSource UriSource="ms-appx:///Assets/Brands/wechat.svg" />
+                                                        </Image.Source>
+                                                    </Image>
+
+                                                    <StackPanel
+                                                        Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        Spacing="4">
+                                                        <TextBlock FontSize="17" FontWeight="SemiBold" Text="电脑微信表情" />
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="收藏与已添加表情包；需先登录并保持微信运行"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+
+                                                    <Button
+                                                        x:Name="WechatButton"
+                                                        Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        Click="OnWechatClick"
+                                                        Style="{StaticResource AccentButtonStyle}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                                            <TextBlock Text="导入电脑微信" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </Grid>
+                                            </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <Image
+                                                    Width="44"
+                                                    Height="44"
+                                                    VerticalAlignment="Center">
+                                                    <Image.Source>
+                                                        <SvgImageSource UriSource="ms-appx:///Assets/Brands/douyin.svg" />
+                                                    </Image.Source>
+                                                </Image>
+
+                                                <StackPanel
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Spacing="4">
+                                                    <TextBlock FontSize="17" FontWeight="SemiBold" Text="抖音收藏表情" />
+                                                    <TextBlock
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="内置浏览器登录抖音后一键读取收藏表情；动态表情可转成微信能发的 GIF。登录状态会保留。"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+
+                                                <Button
+                                                    x:Name="DouyinButton"
+                                                    Grid.Column="2"
+                                                    MinWidth="140"
+                                                    VerticalAlignment="Center"
+                                                    Click="OnDouyinClick"
+                                                    Style="{StaticResource AccentButtonStyle}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                                        <TextBlock Text="导入抖音表情" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <Grid x:Name="LibraryView">
+                            <Grid Margin="28,18,28,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Margin="0,0,0,14">
+                                    <StackPanel
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal"
+                                        Spacing="12">
+                                        <TextBlock
+                                            FontSize="21"
+                                            FontWeight="SemiBold"
+                                            Text="表情库" />
+                                        <TextBlock
+                                            x:Name="StatUpdatedText"
+                                            Margin="0,0,0,2"
+                                            VerticalAlignment="Bottom"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Bottom"
+                                        Orientation="Horizontal"
+                                        Spacing="8">
+                                        <ToggleButton
+                                            x:Name="StarredFilterButton"
+                                            Click="OnStarredFilterClick"
+                                            Content="★ 只看标记" />
+                                        <Button x:Name="ExportAllButton" Click="OnExportAllClick" Content="导出全部" />
+                                        <Button x:Name="SelectButton" Click="OnSelectModeClick" Content="选择" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid
+                                    Grid.Row="1"
+                                    Margin="0,0,0,16"
+                                    ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border
+                                        Padding="4"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="12">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <ToggleButton
+                                                x:Name="AllFilterButton"
+                                                Padding="12,7"
+                                                Click="OnSourceFilterClick"
+                                                Content="全部 0"
+                                                Tag="all" />
+                                            <ToggleButton
+                                                x:Name="QqFilterButton"
+                                                Padding="12,7"
+                                                Click="OnSourceFilterClick"
+                                                Content="QQ 0"
+                                                Tag="qq" />
+                                            <ToggleButton
+                                                x:Name="WechatFilterButton"
+                                                Padding="12,7"
+                                                Click="OnSourceFilterClick"
+                                                Content="微信 0"
+                                                Tag="wechat" />
+                                            <ToggleButton
+                                                x:Name="DouyinFilterButton"
+                                                Padding="12,7"
+                                                Click="OnSourceFilterClick"
+                                                Content="抖音 0"
+                                                Tag="douyin" />
+                                        </StackPanel>
+                                    </Border>
+                                    <AutoSuggestBox
+                                        x:Name="SearchBox"
+                                        Grid.Column="1"
+                                        MinWidth="150"
+                                        VerticalAlignment="Center"
+                                        HorizontalAlignment="Stretch"
+                                        PlaceholderText="搜索文字或标签…"
+                                        QueryIcon="Find"
+                                        TextChanged="OnSearchTextChanged" />
+                                    <ComboBox
+                                        x:Name="TagFilterBox"
+                                        Grid.Column="2"
+                                        Width="140"
+                                        VerticalAlignment="Center"
+                                        DisplayMemberPath="Display"
+                                        PlaceholderText="全部标签"
+                                        SelectionChanged="OnTagFilterChanged" />
+                                </Grid>
+
+                                <Grid Grid.Row="2">
+                                    <GridView
+                                        x:Name="LibraryGrid"
+                                        Padding="0,0,0,72"
+                                        IsItemClickEnabled="False"
+                                        ItemContainerStyle="{StaticResource MemeGridItemStyle}"
+                                        SelectionMode="None">
+                                        <GridView.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <ItemsWrapGrid Orientation="Horizontal" />
+                                            </ItemsPanelTemplate>
+                                        </GridView.ItemsPanel>
+                                        <GridView.ItemTemplate>
+                                            <DataTemplate x:DataType="core:LibraryItem">
+                                                <Grid
+                                                    Width="170"
+                                                    Height="216"
+                                                    Background="Transparent"
+                                                    Tag="{x:Bind Id}"
+                                                    Tapped="OnCardTapped">
+                                                    <Grid.ContextFlyout>
+                                                        <MenuFlyout>
+                                                            <MenuFlyoutItem
+                                                                Click="OnCopyClick"
+                                                                Tag="{x:Bind Id}"
+                                                                Text="复制" />
+                                                            <MenuFlyoutSeparator />
+                                                            <MenuFlyoutItem
+                                                                Click="OnEditTagsMenuClick"
+                                                                Tag="{x:Bind Id}"
+                                                                Text="编辑标签" />
+                                                            <MenuFlyoutItem
+                                                                Click="OnEditOcrMenuClick"
+                                                                Tag="{x:Bind Id}"
+                                                                Text="编辑备注" />
+                                                            <MenuFlyoutSeparator />
+                                                            <MenuFlyoutItem
+                                                                Click="OnDeleteMenuClick"
+                                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                                Tag="{x:Bind Id}"
+                                                                Text="删除" />
+                                                        </MenuFlyout>
+                                                    </Grid.ContextFlyout>
+                                                    <Border
+                                                        Margin="6"
+                                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="14" />
+                                                    <Grid Margin="6">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="*" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+                                                        <Image
+                                                            Margin="6,6,6,2"
+                                                            Source="{x:Bind Thumbnail}"
+                                                            Stretch="Uniform" />
+                                                        <Button
+                                                            Grid.Row="0"
+                                                            Width="28"
+                                                            Height="28"
+                                                            Margin="4"
+                                                            Padding="0"
+                                                            HorizontalAlignment="Left"
+                                                            VerticalAlignment="Bottom"
+                                                            Background="#B3000000"
+                                                            BorderThickness="0"
+                                                            Click="OnCopyClick"
+                                                            CornerRadius="8"
+                                                            Tag="{x:Bind Id}"
+                                                            Tapped="OnCardActionTapped"
+                                                            ToolTipService.ToolTip="复制图片">
+                                                            <FontIcon
+                                                                FontSize="12"
+                                                                Foreground="White"
+                                                                Glyph="&#xE8C8;" />
+                                                        </Button>
+                                                        <Grid Grid.Row="1" Padding="8,6,8,7">
+                                                            <Grid.RowDefinitions>
+                                                                <RowDefinition Height="Auto" />
+                                                                <RowDefinition Height="Auto" />
+                                                            </Grid.RowDefinitions>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border
+                                                                Padding="7,2"
+                                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                                CornerRadius="6">
+                                                                <TextBlock
+                                                                    FontSize="10.5"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    Text="{x:Bind TypeLabel}" />
+                                                            </Border>
+                                                            <TextBlock
+                                                                Grid.Column="1"
+                                                                HorizontalAlignment="Right"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Text="{x:Bind Dimensions}" />
+                                                            <TextBlock
+                                                                Grid.Row="1"
+                                                                Grid.ColumnSpan="2"
+                                                                Margin="0,4,0,0"
+                                                                FontSize="10.5"
+                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Text="{x:Bind TagSummary, Mode=OneWay}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
+                                                    </Grid>
+                                                    <Button
+                                                        Width="32"
+                                                        Height="32"
+                                                        Margin="0,6,6,0"
+                                                        Padding="0"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Top"
+                                                        Background="Transparent"
+                                                        BorderThickness="0"
+                                                        Click="OnStarClick"
+                                                        Content="{x:Bind StarGlyph, Mode=OneWay}"
+                                                        FontSize="18"
+                                                        Foreground="#F59E0B"
+                                                        Tag="{x:Bind Id}"
+                                                        Tapped="OnCardActionTapped" />
+                                                    <Border
+                                                        Margin="6"
+                                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                                        BorderThickness="2"
+                                                        CornerRadius="14"
+                                                        IsHitTestVisible="False"
+                                                        Visibility="{x:Bind SelectedVisibility, Mode=OneWay}" />
+                                                    <Border
+                                                        Width="24"
+                                                        Height="24"
+                                                        Margin="12,12,0,0"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Top"
+                                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                        CornerRadius="12"
+                                                        Visibility="{x:Bind SelectedVisibility, Mode=OneWay}">
+                                                        <TextBlock
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="13"
+                                                            Foreground="White"
+                                                            Text="✓" />
+                                                    </Border>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </GridView.ItemTemplate>
+                                    </GridView>
+
+                                    <StackPanel
+                                        x:Name="EmptyPanel"
+                                        MaxWidth="420"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Spacing="8"
+                                        Visibility="Collapsed">
+                                        <FontIcon
+                                            HorizontalAlignment="Center"
+                                            FontSize="34"
+                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                            Glyph="&#xE91B;" />
+                                        <TextBlock
+                                            x:Name="EmptyTitle"
+                                            HorizontalAlignment="Center"
+                                            FontSize="18"
+                                            FontWeight="SemiBold"
+                                            Text="没有匹配的收藏表情" />
+                                        <TextBlock
+                                            x:Name="EmptyText"
+                                            HorizontalAlignment="Center"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="换个关键词试试。"
+                                            TextAlignment="Center"
+                                            TextWrapping="Wrap" />
+                                        <Button
+                                            x:Name="EmptyActionButton"
+                                            HorizontalAlignment="Center"
+                                            Click="OnEmptyActionClick"
+                                            Content="清除搜索" />
+                                    </StackPanel>
+
+                                    <Border
+                                        x:Name="SelectionBar"
+                                        Margin="0,0,0,20"
+                                        Padding="10,8"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Bottom"
+                                        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="14"
+                                        Visibility="Collapsed">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock
+                                                x:Name="SelectionText"
+                                                Margin="8,0,10,0"
+                                                VerticalAlignment="Center"
+                                                Text="已选择 0 张" />
+                                            <Button x:Name="SelectAllButton" Click="OnSelectAllClick" Content="全选" />
+                                            <Button x:Name="ClearSelectionButton" Click="OnClearSelectionClick" Content="清空" />
+                                            <Button
+                                                x:Name="ExportSelectedButton"
+                                                Click="OnExportSelectedClick"
+                                                Content="导出 ZIP"
+                                                IsEnabled="False"
+                                                Style="{StaticResource AccentButtonStyle}" />
+                                            <Button
+                                                x:Name="DeleteSelectedButton"
+                                                Click="OnDeleteSelectedClick"
+                                                Content="删除"
+                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                IsEnabled="False" />
+                                            <Button Click="OnExitSelectModeClick" Content="完成" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Grid>
+                        </Grid>
+
+                        <Grid x:Name="OnlineView" Margin="28,20,28,24" Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="在线搜索" FontSize="24" FontWeight="SemiBold" />
+                                <TextBlock Text="来源：MemeCub · 搜索词和图片请求将发送至该网站，匿名搜索次数有限。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <AutoSuggestBox x:Name="OnlineSearchBox" Grid.Row="1" Margin="0,18,0,0" PlaceholderText="搜索在线表情" QueryIcon="Find" QuerySubmitted="OnOnlineSearchSubmitted" />
+                            <TextBlock x:Name="OnlineStatusText" Grid.Row="2" Margin="0,12,0,8" Text="输入关键词开始搜索。" TextWrapping="Wrap" />
+                            <GridView x:Name="OnlineResults" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnOnlineResultClick">
+                                <GridView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Width="150" Padding="8" CornerRadius="10" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                                            <StackPanel Spacing="6">
+                                                <Grid>
+                                                    <Image Height="120" Source="{Binding ThumbUrl}" Stretch="Uniform" PointerEntered="OnOnlineImageEntered" PointerExited="OnOnlineImageExited" />
+                                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Padding="5,2" Background="#B3000000" CornerRadius="4" Visibility="{Binding GifVisibility}" IsHitTestVisible="False">
+                                                        <TextBlock Text="GIF" Foreground="White" FontSize="11" FontWeight="Bold" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="点击查看并保存" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </GridView.ItemTemplate>
+                            </GridView>
+                            <Button x:Name="OnlineMoreButton" Grid.Row="4" Margin="0,12,0,0" HorizontalAlignment="Center" Content="加载更多" Click="OnOnlineMoreClick" Visibility="Collapsed" />
+                        </Grid>
+                        <Grid x:Name="SettingsView" Visibility="Collapsed">
+                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <Grid Margin="28,20,28,24">
+                                    <StackPanel Spacing="18">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock FontSize="24" FontWeight="SemiBold" Text="设置" />
+                                        </StackPanel>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="14">
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="外观" />
+                                                <RadioButtons
+                                                    x:Name="ThemeRadio"
+                                                    MaxColumns="3"
+                                                    SelectionChanged="OnThemeSelectionChanged">
+                                                    <x:String>跟随系统</x:String>
+                                                    <x:String>浅色</x:String>
+                                                    <x:String>深色</x:String>
+                                                </RadioButtons>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16">
+                                            <StackPanel Spacing="12">
+                                                <Grid>
+                                                    <TextBlock FontSize="15" FontWeight="SemiBold" Text="Android ADB" />
+                                                    <Border
+                                                        Padding="10,5"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Top"
+                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                        CornerRadius="6">
+                                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                                            <Ellipse
+                                                                x:Name="SettingsAdbDot"
+                                                                Width="7"
+                                                                Height="7"
+                                                                VerticalAlignment="Center"
+                                                                Fill="#C4C7D4" />
+                                                            <TextBlock
+                                                                x:Name="SettingsAdbStatus"
+                                                                FontSize="12"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Text="正在检测…" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Spacing="3">
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="版本与路径" />
+                                                        <TextBlock
+                                                            x:Name="SettingsAdbDetail"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            IsTextSelectionEnabled="True"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            x:Name="SettingsAdbMessage"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <StackPanel
+                                                        Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        Spacing="8">
+                                                        <Button
+                                                            x:Name="SettingsAdbRefreshButton"
+                                                            HorizontalAlignment="Stretch"
+                                                            Click="OnRefreshAdbClick"
+                                                            Content="重新检测" />
+                                                        <Button
+                                                            x:Name="ChooseAdbButton"
+                                                            HorizontalAlignment="Stretch"
+                                                            Click="OnChooseAdbClick"
+                                                            Content="选择本地 ADB" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="14">
+                                                <Grid>
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="文字识别（OCR）" />
+                                                        <TextBlock
+                                                            FontSize="12.5"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="识别表情包里的文字，使其能被搜索命中。"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <Border
+                                                        Padding="10,5"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Top"
+                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                        CornerRadius="6">
+                                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                                            <Ellipse
+                                                                x:Name="OcrModelDot"
+                                                                Width="7"
+                                                                Height="7"
+                                                                VerticalAlignment="Center"
+                                                                Fill="#C4C7D4" />
+                                                            <TextBlock
+                                                                x:Name="OcrModelStatusText"
+                                                                FontSize="12"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Text="未加载" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+
+                                                <ToggleSwitch x:Name="OcrEnabledSwitch" Header="导入时自动识别文字" Toggled="OnModelSwitchToggled" />
+
+                                                <Border
+                                                    Padding="14"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="10">
+                                                    <StackPanel Spacing="10">
+                                                        <StackPanel Spacing="3">
+                                                            <TextBlock
+                                                                x:Name="OcrIndexStatusText"
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Text="已识别 0 张" />
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Button
+                                                                x:Name="OcrCheckButton"
+                                                                Click="OnOcrCheckClick"
+                                                                Content="检查模型" />
+                                                            <Button
+                                                                x:Name="OcrIndexButton"
+                                                                Click="OnOcrIndexClick"
+                                                                Content="识别未索引"
+                                                                Style="{StaticResource AccentButtonStyle}" />
+                                                            <Button
+                                                                x:Name="OcrRebuildButton"
+                                                                Click="OnOcrRebuildClick"
+                                                                Content="重新识别全部" />
+                                                            <Button
+                                                                x:Name="OcrStopButton"
+                                                                Click="OnOcrStopClick"
+                                                                Content="停止"
+                                                                Visibility="Collapsed" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <StackPanel x:Name="OcrProgressPanel" Spacing="6" Visibility="Collapsed">
+                                                    <ProgressBar x:Name="OcrProgressBar" />
+                                                    <TextBlock
+                                                        x:Name="OcrProgressText"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="14">
+                                                <Grid>
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="图片标签" />
+                                                        <TextBlock
+                                                            FontSize="12.5"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="自动识别颜色、猫、狗、食物等常见标签，用于搜索和筛选。"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <Border
+                                                        Padding="10,5"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Top"
+                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                        CornerRadius="6">
+                                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                                            <Ellipse
+                                                                x:Name="TagModelDot"
+                                                                Width="7"
+                                                                Height="7"
+                                                                VerticalAlignment="Center"
+                                                                Fill="#C4C7D4" />
+                                                            <TextBlock
+                                                                x:Name="TagModelStatusText"
+                                                                FontSize="12"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Text="未加载" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+
+                                                <ToggleSwitch x:Name="TagEnabledSwitch" Header="导入时自动添加标签" Toggled="OnModelSwitchToggled" />
+
+                                                <Border
+                                                    Padding="14"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="10">
+                                                    <StackPanel Spacing="10">
+                                                        <StackPanel Spacing="3">
+                                                            <TextBlock
+                                                                x:Name="TagIndexStatusText"
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Text="已标注 0 张" />
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Button
+                                                                x:Name="TagCheckButton"
+                                                                Click="OnTagCheckClick"
+                                                                Content="检查模型" />
+                                                            <Button
+                                                                x:Name="TagIndexButton"
+                                                                Click="OnTagIndexClick"
+                                                                Content="标注未标记"
+                                                                Style="{StaticResource AccentButtonStyle}" />
+                                                            <Button
+                                                                x:Name="TagRebuildButton"
+                                                                Click="OnTagRebuildClick"
+                                                                Content="重新标注全部" />
+                                                            <Button
+                                                                x:Name="TagStopButton"
+                                                                Click="OnTagStopClick"
+                                                                Content="停止"
+                                                                Visibility="Collapsed" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <StackPanel x:Name="TagProgressPanel" Spacing="6" Visibility="Collapsed">
+                                                    <ProgressBar x:Name="TagProgressBar" />
+                                                    <TextBlock
+                                                        x:Name="TagProgressText"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <Grid x:Name="AboutView" Visibility="Collapsed">
+                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <Grid Margin="28,20,28,24">
+                                    <StackPanel Spacing="18">
+                                        <StackPanel Orientation="Horizontal" Spacing="16">
+                                            <Image
+                                                Width="64"
+                                                Height="64">
+                                                <Image.Source>
+                                                    <SvgImageSource UriSource="ms-appx:///Assets/appicon.svg" />
+                                                </Image.Source>
+                                            </Image>
+                                            <StackPanel VerticalAlignment="Center" Spacing="4">
+                                                <TextBlock FontSize="26" FontWeight="SemiBold" Text="表情口袋 · StickerPocket" />
+                                                <TextBlock
+                                                    x:Name="AboutVersionText"
+                                                    FontSize="13"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="版本 1.0.0" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="8">
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="软件介绍" />
+                                                <TextBlock
+                                                    FontSize="12.5"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    LineHeight="22"
+                                                    Text="表情口袋是一款完全在本机运行的表情收藏管理工具：把散落在手机 QQ、电脑 QQ、电脑微信和抖音里的表情集中到同一个本地表情库，再提供搜索、筛选、星标、文字识别、自动标签和批量导出等整理能力。应用不依赖任何云端服务，所有图片、索引和设置都保存在你自己的数据目录中。"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="数据与隐私" />
+                                                <TextBlock
+                                                    FontSize="12.5"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    LineHeight="22"
+                                                    Text="• 所有表情、索引、标记与设置只保存在本机数据目录，不上传任何数据。&#x0a;• 仅读取与表情相关的文件，不触碰聊天记录内容。&#x0a;• 微信数据库密钥仅在导入期间驻留内存，不写入磁盘。&#x0a;• 抖音登录态只保存在本机内置浏览器中。&#x0a;• 在线搜索为可选功能，使用时会按你输入的关键词访问第三方网站。"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="法律声明" />
+                                                <TextBlock
+                                                    FontSize="12.5"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    LineHeight="22"
+                                                    Text="• 本产品是独立开发的第三方本地工具，与腾讯 QQ、微信、抖音等软件的运营方及其关联公司不存在任何隶属、合作、赞助或授权关系，亦未获得其认可。&#x0a;• “QQ”“微信”“抖音”等名称、商标及产品形象归各自权利人所有，本产品仅在描述数据兼容性时作说明性引用，不构成任何官方背书。&#x0a;• 本产品不破解、不修改、不干扰上述客户端软件及其服务，仅在用户本人登录的前提下读取用户本机上自行产生的表情数据文件。&#x0a;• 用户应遵守相关平台的用户协议及适用法律法规，因违规使用产生的责任由用户自行承担。&#x0a;• 收录的表情作品版权归原作者或创作者所有，导出内容仅供个人收藏使用，请勿用于商业用途或再分发。&#x0a;• 本产品按「现状」提供，不附带任何形式的保证；对因使用本产品造成的任何损失，开发者不承担责任。"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="运行环境" />
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Spacing="3">
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="数据目录" />
+                                                        <TextBlock
+                                                            x:Name="AboutDataPathText"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            IsTextSelectionEnabled="True"
+                                                            TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <StackPanel
+                                                        Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        Spacing="8">
+                                                        <Button
+                                                            HorizontalAlignment="Stretch"
+                                                            Click="OnOpenFolderClick"
+                                                            Content="打开数据文件夹" />
+                                                        <Button
+                                                            HorizontalAlignment="Stretch"
+                                                            Click="OnClearCacheClick"
+                                                            Content="清除缓存" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </NavigationView.Content>
+        </NavigationView>
+
+        <Grid
+            x:Name="LightboxOverlay"
+            Visibility="Collapsed">
+            <Border
+                x:Name="LightboxBackdrop"
+                Background="#B3000000"
+                Tapped="OnLightboxBackdropTapped" />
+            <Grid
+                MinWidth="620"
+                MaxWidth="920"
+                MaxHeight="720"
+                Margin="48"
+                Padding="16"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                CornerRadius="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Image
+                    x:Name="LightboxImage"
+                    MaxHeight="560"
+                    Margin="0,0,0,14"
+                    Stretch="Uniform" />
+                <Border
+                    x:Name="LightboxOcrPanel"
+                    Grid.Row="1"
+                    Margin="0,0,0,12"
+                    Padding="12,9"
+                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                    CornerRadius="8">
+                    <StackPanel Spacing="3">
+                        <Grid>
+                            <TextBlock
+                                FontSize="11"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Text="备注" />
+                            <HyperlinkButton
+                                x:Name="LightboxOcrEditButton"
+                                Padding="0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Click="OnLightboxEditOcrClick"
+                                Content="编辑"
+                                FontSize="11" />
+                        </Grid>
+                        <ScrollViewer
+                            MaxHeight="90"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                            <TextBlock
+                                x:Name="LightboxOcrText"
+                                FontSize="13"
+                                IsTextSelectionEnabled="True"
+                                TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+                <Grid Grid.Row="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="LightboxTitle"
+                            FontSize="15"
+                            FontWeight="SemiBold" />
+                        <TextBlock
+                            x:Name="LightboxSub"
+                            Margin="0,3,0,0"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <StackPanel
+                        Grid.Row="1"
+                        Margin="0,4,0,0"
+                        HorizontalAlignment="Left"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <TextBlock
+                            x:Name="LightboxTagsText"
+                            MaxWidth="340"
+                            VerticalAlignment="Center"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                        <HyperlinkButton
+                            x:Name="LightboxTagEditButton"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Click="OnLightboxEditTagsClick"
+                            Content="编辑标签"
+                            FontSize="12" />
+                    </StackPanel>
+                    <StackPanel
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button Click="OnLightboxCopyClick" Content="复制" />
+                        <Button Click="OnLightboxSaveClick" Content="另存为" />
+                        <Button
+                            x:Name="LightboxStarButton"
+                            Click="OnLightboxStarClick"
+                            Content="加入我的标记" />
+                        <Button
+                            Click="OnLightboxCloseClick"
+                            Content="关闭"
+                            Style="{StaticResource AccentButtonStyle}" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+            <Button
+                Width="36"
+                Height="36"
+                Margin="0,16,16,0"
+                Padding="0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Click="OnLightboxCloseClick"
+                Content="✕"
+                FontSize="16" />
+        </Grid>
+
+        <ContentDialog
+            x:Name="PhoneImportDialog"
+            Title="导入手机 QQ"
+            PrimaryButtonText="读取收藏和表情包"
+            PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+            IsPrimaryButtonEnabled="False"
+            CloseButtonText="关闭"
+            DefaultButton="None">
+            <StackPanel Width="450" Spacing="10">
+                <Border
+                    Padding="14"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    CornerRadius="10">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border
+                                x:Name="DeviceChip"
+                                Padding="12,7"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                CornerRadius="6">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Ellipse
+                                        x:Name="DeviceDot"
+                                        Width="8"
+                                        Height="8"
+                                        VerticalAlignment="Center"
+                                        Fill="#C4C7D4" />
+                                    <TextBlock
+                                        x:Name="DeviceText"
+                                        MaxWidth="145"
+                                        FontSize="13"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="检测设备中…"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="LocalAdbChip" Grid.Column="1" Padding="12,7"
+                                VerticalAlignment="Center" CornerRadius="6"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Ellipse x:Name="LocalAdbDot" Width="8" Height="8" VerticalAlignment="Center" Fill="#C4C7D4" />
+                                    <TextBlock x:Name="LocalAdbText" FontSize="13" Text="ADB 检测中…" />
+                                </StackPanel>
+                            </Border>
+                            <Button x:Name="RefreshDeviceButton" Grid.Column="2" HorizontalAlignment="Right"
+                                Click="OnRefreshDeviceClick" Content="重新检测" />
+                        </Grid>
+                        <TextBlock
+                            x:Name="PhoneConnectionHint"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Visibility="Collapsed"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Padding="14"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    CornerRadius="10">
+                    <StackPanel Spacing="8">
+                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="开启 USB 调试" />
+                        <TextBlock
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            LineHeight="20"
+                            Text="1. 打开手机“设置 → 关于手机”，连续点击“版本号”7 次。&#x0a;2. 返回设置，进入“系统/其他设置 → 开发者选项”，打开“USB 调试”。&#x0a;3. 用数据线连接电脑，在手机上点“允许 USB 调试”。&#x0a;4. 如果提示未找到 adb，请先安装 Android SDK Platform-Tools。"
+                            TextWrapping="Wrap" />
+                        <Button
+                            x:Name="OpenDeveloperSettingsButton"
+                            Click="OnOpenDeveloperSettingsClick"
+                            Content="打开手机开发者选项" />
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </ContentDialog>
+    </Grid>
+</Page>

@@ -1,0 +1,759 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
+
+namespace StickerPocket.Core.WeChat;
+
+public sealed record WeChatImportResult(
+    string Account,
+    int Total,
+    int Added,
+    int Duplicates,
+    int Skipped,
+    int Removed,
+    List<string> Warnings,
+    long DurationMs);
+
+public sealed partial class WeChatImportService
+{
+    private sealed class Entry
+    {
+        public required string Name { get; init; }
+        public string? Caption { get; init; }
+        public string? PackId { get; init; }
+        public string? PackName { get; init; }
+        public string Kind { get; set; } = "skip";
+        public byte[]? Buffer { get; set; }
+        public string? Mime { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+    }
+
+    private sealed record DbRow(string Md5, string? Caption);
+    private sealed record StoreRow(string PackId, string PackName, string Md5, long Offset, long Size);
+
+    public async Task<WeChatImportResult> ImportAsync(
+        LibraryStore library,
+        IProgress<SyncProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var reporter = progress ?? new Progress<SyncProgress>();
+        var startedAt = Stopwatch.StartNew();
+        var warnings = new List<string>();
+
+        reporter.Report(new SyncProgress("wechat-scan", "正在查找微信数据…"));
+        var accounts = WeChatPaths.FindAccounts();
+        if (accounts.Count == 0)
+        {
+            throw new InvalidOperationException("未找到微信 4.x 数据目录，请确认已在此电脑登录微信");
+        }
+
+        var account = accounts[0];
+        reporter.Report(new SyncProgress("wechat-scan", "正在确定微信账号…"));
+        var resolved = WeChatAccountResolver.Resolve(account);
+        var key = resolved.ContainerKey;
+
+        var stageDir = Path.Combine(Path.GetTempPath(), $"StickerPocket-wechat-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(stageDir);
+
+        try
+        {
+            var dbCopy = Path.Combine(stageDir, "emoticon.db");
+            File.Copy(account.DbPath, dbCopy, true);
+            foreach (var suffix in new[] { "-wal", "-shm" })
+            {
+                try
+                {
+                    File.Copy(account.DbPath + suffix, dbCopy + suffix, true);
+                }
+                catch
+                {
+                    // WAL/SHM 不存在时直接使用主库
+                }
+            }
+
+            reporter.Report(new SyncProgress(
+                "wechat-key",
+                "正在读取微信数据库密钥…（如失败请在微信中打开表情面板）"));
+
+            WeChatKeyResult? databaseKey;
+            using (var keyCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                keyCts.CancelAfter(TimeSpan.FromMinutes(3));
+                try
+                {
+                    databaseKey = await WeChatKeyExtractor.FindAsync(dbCopy, keyCts.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new InvalidOperationException("读取微信密钥超时，请确认微信已登录后重试");
+                }
+            }
+
+            if (databaseKey == null)
+            {
+                if (WeChatNative.WeixinProcesses().Count == 0)
+                {
+                    throw new InvalidOperationException("微信未运行，请先打开并登录微信后重试。");
+                }
+
+                throw new InvalidOperationException(
+                    "未在微信进程中找到数据库密钥。请确认微信已登录，并在微信里打开过表情面板后重试；必要时以管理员身份运行。");
+            }
+
+            reporter.Report(new SyncProgress("wechat-db", "正在解密表情数据库…"));
+            var plainDb = Path.Combine(stageDir, "emoticon.plain.db");
+            SqlCipher.DecryptDatabase(dbCopy, plainDb, databaseKey.Key);
+            List<DbRow> rows;
+            try { rows = ReadFavorites(plainDb); }
+            catch (SqliteException)
+            {
+                rows = new List<DbRow>();
+                warnings.Add("无法读取微信收藏表情，已尝试导入套装。");
+            }
+
+            var storeRows = ReadStoreRows(plainDb, warnings);
+            var total = rows.Count + storeRows.Count;
+            reporter.Report(new SyncProgress("wechat-scan", "正在解密微信表情…", 0, total));
+            var entries = new List<Entry>(total);
+            for (var index = 0; index < rows.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = rows[index];
+                var name = (row.Md5 ?? "").ToLowerInvariant();
+
+                if (!Md5NamePattern().IsMatch(name))
+                {
+                    entries.Add(new Entry { Name = name, Caption = row.Caption });
+                }
+                else
+                {
+                    entries.Add(ReadEntry(account, name, row.Caption, key));
+                }
+
+                if ((index + 1) % 20 == 0 || index + 1 == rows.Count)
+                {
+                    reporter.Report(new SyncProgress(
+                        "wechat-scan",
+                        $"正在解密微信表情… {index + 1}/{total}",
+                        index + 1,
+                        total));
+                }
+            }
+
+            var containers = new Dictionary<string, byte[]?>();
+            foreach (var row in storeRows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                entries.Add(ReadStoreEntry(account, row, key, containers, warnings));
+            }
+            containers.Clear();
+
+            var wxgfCount = entries.Count((entry) => entry.Kind == "wxgf");
+            if (wxgfCount > 0)
+            {
+                reporter.Report(new SyncProgress("wechat-decode", "正在转换微信表情… 0/" + wxgfCount, 0, wxgfCount));
+                try
+                {
+                    await DecodeWxgfAsync(entries, stageDir, reporter, warnings, cancellationToken);
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    warnings.Add($"微信表情转换失败，已跳过：{error.Message}");
+                }
+            }
+
+            reporter.Report(new SyncProgress("prune", "正在整理微信表情…"));
+            var (starredIds, starredOrigins, removed) = PruneWechat(library, warnings);
+
+            var known = library.Data.Items.GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+            var added = 0;
+            var duplicates = 0;
+            var skipped = 0;
+            var processed = 0;
+
+            foreach (var entry in entries)
+            {
+                processed++;
+                if (entry.Kind != "image" || entry.Buffer == null || entry.Mime == null)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var id = Convert.ToHexString(SHA256.HashData(entry.Buffer)).ToLowerInvariant();
+                if (known.TryGetValue(id, out var existing))
+                {
+                    AddGroup(existing, entry);
+                    duplicates++;
+                    continue;
+                }
+
+                var extension = ImageInspector.ExtensionForMime(entry.Mime);
+                if (extension == null)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var fileName = $"{id}.{extension}";
+                try
+                {
+                    await File.WriteAllBytesAsync(
+                        Path.Combine(library.StickersDirectory, fileName),
+                        entry.Buffer,
+                        cancellationToken);
+
+                    var caption = (entry.Caption ?? "").Trim();
+                    var item = new LibraryItem
+                    {
+                        Id = id,
+                        File = fileName,
+                        Name = caption.Length > 0 ? caption : entry.PackName ?? "微信表情",
+                        Mime = entry.Mime,
+                        Width = entry.Width,
+                        Height = entry.Height,
+                        Bytes = entry.Buffer.Length,
+                        Source = "wechat",
+                        PackId = entry.PackId,
+                        Starred = starredIds.Contains(id)
+                                  || (!string.IsNullOrWhiteSpace(entry.Name) && starredOrigins.Contains(entry.Name)),
+                        AddedAt = DateTimeOffset.UtcNow,
+                        Origin = entry.Name,
+                        FilePath = Path.Combine(library.StickersDirectory, fileName),
+                    };
+                    AddGroup(item, entry);
+                    library.Data.Items.Add(item);
+                    known.Add(id, item);
+                    added++;
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    warnings.Add($"保存微信表情 {entry.Name} 失败：{error.Message}");
+                    skipped++;
+                }
+            }
+
+            reporter.Report(new SyncProgress(
+                "finish",
+                "正在整理微信表情库…",
+                processed,
+                total,
+                added,
+                duplicates,
+                skipped));
+
+            library.Data.Items.Sort((left, right) => right.AddedAt.CompareTo(left.AddedAt));
+            await library.SaveAsync();
+
+            return new WeChatImportResult(
+                account.Id,
+                library.Data.Items.Count,
+                added,
+                duplicates,
+                skipped,
+                removed,
+                warnings,
+                startedAt.ElapsedMilliseconds);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true);
+            }
+            catch
+            {
+                // 临时目录清理失败不影响导入结果
+            }
+        }
+    }
+
+    private static void AddGroup(LibraryItem item, Entry entry)
+    {
+        item.PhoneImportGroups.TryAdd(entry.PackId ?? "", entry.PackName ?? "我的收藏");
+        if (item.PackId == null && entry.PackId != null) item.PackId = entry.PackId;
+    }
+
+    private static Entry ReadStoreEntry(WeChatAccount account, StoreRow row, byte[] key,
+        Dictionary<string, byte[]?> containers, List<string> warnings)
+    {
+        var name = row.Md5.ToLowerInvariant();
+        var entry = new Entry { Name = name, PackId = row.PackId, PackName = row.PackName };
+        if (!containers.TryGetValue(row.PackId, out var plain))
+        {
+            // Rows are ordered by package; keep only the current decrypted container.
+            containers.Clear();
+            var hash = WeChatCrypto.Md5Hex(row.PackId);
+            var raw = ReadContainer(Path.Combine(account.EmoticonDirectory, "PersistStore", hash[..2], hash));
+            plain = null;
+            if (raw != null && raw.Length % 16 == 0)
+            {
+                try
+                {
+                    using var aes = Aes.Create();
+                    aes.Mode = CipherMode.CBC;
+                    aes.Padding = PaddingMode.None;
+                    aes.Key = key;
+                    aes.IV = key;
+                    using var decryptor = aes.CreateDecryptor();
+                    plain = decryptor.TransformFinalBlock(raw, 0, raw.Length);
+                }
+                catch (CryptographicException) { }
+            }
+            containers[row.PackId] = plain;
+        }
+
+        if (plain == null || !Md5NamePattern().IsMatch(name) || row.Offset < 0 || row.Size <= 0
+            || row.Offset > plain.LongLength || row.Size > plain.LongLength - row.Offset)
+        {
+            warnings.Add($"微信套装「{row.PackName}」有缺失或损坏的表情，已跳过。");
+            return entry;
+        }
+
+        var body = plain.AsSpan((int)row.Offset, (int)row.Size).ToArray();
+        if (!string.Equals(Convert.ToHexString(MD5.HashData(body)), name, StringComparison.OrdinalIgnoreCase))
+        {
+            warnings.Add($"微信套装「{row.PackName}」的表情校验失败，已跳过。");
+            return entry;
+        }
+        if (WeChatCrypto.IsWxgf(body))
+        {
+            entry.Kind = "wxgf";
+            entry.Buffer = body;
+        }
+        else if (InspectImage(body) is { } image)
+        {
+            entry.Kind = "image";
+            entry.Buffer = image.Buffer;
+            entry.Mime = image.Info.Mime;
+            entry.Width = image.Info.Width;
+            entry.Height = image.Info.Height;
+        }
+        else warnings.Add($"微信套装「{row.PackName}」的图片损坏或格式不支持，已跳过。");
+        return entry;
+    }
+
+    private static Entry ReadEntry(WeChatAccount account, string name, string? caption, byte[] key)
+    {
+        var entry = new Entry { Name = name, Caption = caption };
+        var fullPath = Path.Combine(account.EmoticonDirectory, "Persist", name[..2], name);
+        byte[]? body = null;
+
+        if (File.Exists(fullPath))
+        {
+            var raw = ReadContainer(fullPath);
+            if (raw != null) body = WeChatCrypto.DecryptContainer(raw, key);
+        }
+
+        if (body != null && WeChatCrypto.IsWxgf(body))
+        {
+            entry.Kind = "wxgf";
+            entry.Buffer = body;
+            return entry;
+        }
+
+        var image = InspectImage(body);
+        if (image != null)
+        {
+            entry.Kind = "image";
+            entry.Buffer = image.Value.Buffer;
+            entry.Mime = image.Value.Info.Mime;
+            entry.Width = image.Value.Info.Width;
+            entry.Height = image.Value.Info.Height;
+            return entry;
+        }
+
+        var thumb = ReadThumb(account, name, key);
+        var thumbImage = InspectImage(thumb);
+        if (thumbImage != null)
+        {
+            entry.Kind = "image";
+            entry.Buffer = thumbImage.Value.Buffer;
+            entry.Mime = thumbImage.Value.Info.Mime;
+            entry.Width = thumbImage.Value.Info.Width;
+            entry.Height = thumbImage.Value.Info.Height;
+        }
+
+        return entry;
+    }
+
+    private static async Task DecodeWxgfAsync(
+        List<Entry> entries,
+        string stageDir,
+        IProgress<SyncProgress> reporter,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
+        var wxgf = entries.Where((entry) => entry.Kind == "wxgf").ToList();
+        var wxgfDir = Path.Combine(stageDir, "wxgf");
+        var decodedDir = Path.Combine(stageDir, "decoded");
+        Directory.CreateDirectory(wxgfDir);
+
+        foreach (var entry in wxgf)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await File.WriteAllBytesAsync(
+                Path.Combine(wxgfDir, $"{entry.Name}.wxgf"),
+                entry.Buffer!,
+                cancellationToken);
+            entry.Buffer = null;
+        }
+
+        await RunWxgfDecoderAsync(wxgfDir, decodedDir, cancellationToken);
+
+        var decoded = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(decodedDir))
+        {
+            foreach (var file in Directory.GetFiles(decodedDir))
+            {
+                decoded[Path.GetFileNameWithoutExtension(file)] = file;
+            }
+        }
+
+        var failed = 0;
+        foreach (var entry in wxgf)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!decoded.TryGetValue(entry.Name, out var file))
+            {
+                failed++;
+                entry.Kind = "skip";
+                continue;
+            }
+
+            var bytes = await File.ReadAllBytesAsync(file, cancellationToken);
+            var info = ImageInspector.Inspect(bytes);
+            if (info == null)
+            {
+                failed++;
+                entry.Kind = "skip";
+                continue;
+            }
+
+            entry.Kind = "image";
+            entry.Buffer = bytes;
+            entry.Mime = info.Mime;
+            entry.Width = info.Width;
+            entry.Height = info.Height;
+        }
+
+        reporter.Report(new SyncProgress(
+            "wechat-decode",
+            $"正在转换微信表情… {wxgf.Count}/{wxgf.Count}",
+            wxgf.Count,
+            wxgf.Count));
+
+        if (failed > 0)
+        {
+            warnings.Add($"有 {failed} 个微信表情转换失败");
+        }
+    }
+
+    private static async Task RunWxgfDecoderAsync(
+        string sourceDirectory,
+        string outputDirectory,
+        CancellationToken cancellationToken)
+    {
+        var script = DecoderScriptPath();
+        if (!File.Exists(script))
+        {
+            throw new InvalidOperationException("未找到微信表情解码脚本，请重新构建或安装应用");
+        }
+
+        Exception? lastError = null;
+        foreach (var python in PythonCandidates())
+        {
+            try
+            {
+                await RunPythonDecoderAsync(python, script, sourceDirectory, outputDirectory, cancellationToken);
+                return;
+            }
+            catch (Win32Exception error) when (error.NativeErrorCode == 2)
+            {
+                lastError = error;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"未找到可用的 Python（{lastError?.Message ?? "python missing"}）。" +
+            "请安装 Python，或设置 STICKERPOCKET_PYTHON 指向 python.exe。");
+    }
+
+    private static async Task RunPythonDecoderAsync(
+        string python,
+        string script,
+        string sourceDirectory,
+        string outputDirectory,
+        CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = python,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetTempPath(),
+        };
+        startInfo.ArgumentList.Add(script);
+        startInfo.ArgumentList.Add("--src");
+        startInfo.ArgumentList.Add(sourceDirectory);
+        startInfo.ArgumentList.Add("--out");
+        startInfo.ArgumentList.Add(outputDirectory);
+
+        using var process = new Process { StartInfo = startInfo };
+        process.Start();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(3));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(true);
+            }
+            catch
+            {
+                // 进程可能已自行退出
+            }
+
+            if (cancellationToken.IsCancellationRequested) throw;
+            throw new InvalidOperationException("转换微信表情超时");
+        }
+
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
+        var line = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault();
+        string? reportMessage = null;
+        var reportOk = false;
+        if (!string.IsNullOrEmpty(line))
+        {
+            try
+            {
+                using var report = JsonDocument.Parse(line);
+                reportOk = report.RootElement.TryGetProperty("ok", out var ok) && ok.GetBoolean();
+                if (report.RootElement.TryGetProperty("message", out var message))
+                {
+                    reportMessage = message.GetString();
+                }
+            }
+            catch (JsonException)
+            {
+                // 非 JSON 输出按失败处理
+            }
+        }
+
+        if (process.ExitCode != 0 || !reportOk)
+        {
+            throw new InvalidOperationException(
+                reportMessage
+                ?? (stderr.Trim().Length > 0 ? stderr.Trim() : $"微信表情解码进程退出（{process.ExitCode}）"));
+        }
+    }
+
+    private static string DecoderScriptPath()
+    {
+        var explicitPath = Environment.GetEnvironmentVariable("STICKERPOCKET_DECODER_SCRIPT");
+        if (!string.IsNullOrWhiteSpace(explicitPath)) return explicitPath;
+        return Path.Combine(AppContext.BaseDirectory, "tools", "wechat-wxam-decode.py");
+    }
+
+    private static IEnumerable<string> PythonCandidates()
+    {
+        var explicitPath = Environment.GetEnvironmentVariable("STICKERPOCKET_PYTHON");
+        if (!string.IsNullOrWhiteSpace(explicitPath)) return new[] { explicitPath };
+        return OperatingSystem.IsWindows()
+            ? new[] { "python.exe", "python", "py" }
+            : new[] { "python3", "python" };
+    }
+
+    private static (HashSet<string> StarredIds, HashSet<string> StarredOrigins, int Removed) PruneWechat(
+        LibraryStore library,
+        List<string> warnings)
+    {
+        var items = library.Data.Items;
+        var keptFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (item.Source == "wechat") continue;
+            var file = Path.GetFileName(item.File);
+            if (!string.IsNullOrEmpty(file)) keptFiles.Add(file);
+        }
+
+        var starredIds = new HashSet<string>();
+        var starredOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var removed = 0;
+        for (var index = items.Count - 1; index >= 0; index--)
+        {
+            var item = items[index];
+            if (item.Source != "wechat") continue;
+
+            if (item.Starred)
+            {
+                starredIds.Add(item.Id);
+                if (!string.IsNullOrWhiteSpace(item.Origin)) starredOrigins.Add(item.Origin);
+            }
+            removed++;
+
+            var file = Path.GetFileName(item.File);
+            if (string.IsNullOrEmpty(file) || keptFiles.Contains(file))
+            {
+                items.RemoveAt(index);
+                continue;
+            }
+
+            try
+            {
+                File.Delete(Path.Combine(library.StickersDirectory, file));
+            }
+            catch (Exception error)
+            {
+                warnings.Add($"清理 {file} 失败：{error.Message}");
+            }
+            items.RemoveAt(index);
+        }
+
+        return (starredIds, starredOrigins, removed);
+    }
+
+    private static (byte[] Buffer, ImageInfo Info)? InspectImage(byte[]? body)
+    {
+        if (body == null) return null;
+        var info = ImageInspector.Inspect(body);
+        return info == null ? null : (body, info);
+    }
+
+    private static byte[]? ReadThumb(WeChatAccount account, string name, byte[] key)
+    {
+        var path = Path.Combine(account.EmoticonDirectory, "Thumb", name[..2], $"{name}.thumb");
+        if (!File.Exists(path)) return null;
+        var raw = ReadContainer(path);
+        return raw == null ? null : WeChatCrypto.DecryptContainer(raw, key);
+    }
+
+    private static byte[]? ReadContainer(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length == 0 || info.Length > WeChatCrypto.MaxContainerBytes) return null;
+            return File.ReadAllBytes(path);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static List<StoreRow> ReadStoreRows(string plainDatabase, List<string> warnings)
+    {
+        var rows = new List<StoreRow>();
+        try
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = plainDatabase, Mode = SqliteOpenMode.ReadOnly,
+            }.ToString());
+            connection.Open();
+            // Only use a known name column after verifying it exists in the package table.
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var schema = connection.CreateCommand())
+            {
+                schema.CommandText = "PRAGMA table_info(kStoreEmoticonPackageTable)";
+                using var reader = schema.ExecuteReader();
+                while (reader.Read()) columns.Add(reader.GetString(1));
+            }
+            var nameColumn = new[] { "package_name_", "product_name_", "name_", "title_" }
+                .FirstOrDefault(columns.Contains);
+            var nameSql = nameColumn == null ? "NULL" : $"p.\"{nameColumn}\"";
+            using var command = connection.CreateCommand();
+            command.CommandText = $"""
+                SELECT CAST(p.package_id_ AS TEXT), {nameSql}, CAST(f.md5_ AS TEXT),
+                       CAST(f.emoticon_offset_ AS TEXT), CAST(f.emoticon_size_ AS TEXT)
+                  FROM kStoreEmoticonPackageTable p
+                  JOIN kStoreEmoticonFilesTable f ON f.package_id_ = p.package_id_
+                 ORDER BY p.rowid, f.sort_order_, f.rowid
+                """;
+            using var data = command.ExecuteReader();
+            while (data.Read())
+            {
+                var id = data.IsDBNull(0) ? "" : data.GetString(0);
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    warnings.Add("微信套装缺少 ID，已跳过一项表情。");
+                    continue;
+                }
+                var label = data.IsDBNull(1) ? null : Convert.ToString(data.GetValue(1));
+                var name = string.IsNullOrWhiteSpace(label) ? $"微信套装 {id}" : label.Trim();
+                var md5 = data.IsDBNull(2) ? "" : data.GetString(2);
+                var offset = !data.IsDBNull(3) && long.TryParse(data.GetString(3), out var off) ? off : -1;
+                var size = !data.IsDBNull(4) && long.TryParse(data.GetString(4), out var len) ? len : -1;
+                rows.Add(new StoreRow(id, name, md5, offset, size));
+            }
+        }
+        catch (SqliteException)
+        {
+            warnings.Add("无法读取微信商店套装表，收藏表情仍可导入。");
+        }
+        return rows;
+    }
+
+    private static List<DbRow> ReadFavorites(string plainDatabase)
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = plainDatabase,
+            Mode = SqliteOpenMode.ReadOnly,
+        };
+
+        using var connection = new SqliteConnection(builder.ToString());
+        connection.Open();
+
+        try
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                SELECT n.md5 AS md5, n.caption AS caption
+                  FROM kFavEmoticonOrderTable f
+                  JOIN kNonStoreEmoticonTable n ON n.md5 = f.md5
+                 ORDER BY f.rowid
+                """;
+            return ReadRows(command);
+        }
+        catch (SqliteException)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT md5, caption FROM kNonStoreEmoticonTable";
+            return ReadRows(command);
+        }
+    }
+
+    private static List<DbRow> ReadRows(SqliteCommand command)
+    {
+        var rows = new List<DbRow>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var md5 = reader.IsDBNull(0) ? "" : reader.GetString(0);
+            var caption = reader.IsDBNull(1) ? null : reader.GetString(1);
+            rows.Add(new DbRow(md5, caption));
+        }
+        return rows;
+    }
+
+    [GeneratedRegex("^[0-9a-f]{32}$")]
+    private static partial Regex Md5NamePattern();
+}

@@ -1,0 +1,464 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace StickerPocket.Core;
+
+public sealed record QqPackInfo(
+    string Id,
+    string Name,
+    int ImageCount,
+    DateTimeOffset ModifiedAt);
+
+public sealed record SyncProgress(
+    string Stage,
+    string Message,
+    int Processed = 0,
+    int Total = 0,
+    int Added = 0,
+    int Duplicates = 0,
+    int Skipped = 0);
+
+public sealed record SyncResult(
+    string? DeviceSerial,
+    string? DeviceModel,
+    int Favorites,
+    int Added,
+    int Duplicates,
+    int Skipped,
+    int Removed,
+    List<string> Warnings,
+    int Total,
+    long DurationMs,
+    int Packs = 0);
+
+public sealed partial class QqSyncService
+{
+    private const string FavoriteRemoteDirectory =
+        "/sdcard/Android/data/com.tencent.mobileqq/Tencent/QQ_Favorite";
+    private const string PackRemoteDirectory =
+        "/sdcard/Android/data/com.tencent.mobileqq/Tencent/MobileQQ/.emotionsm";
+    private const int MinimumPackImages = 16;
+    private const long MaxFileBytes = 60L * 1024 * 1024;
+
+    private sealed record SyncEntry(string File, string? PackId, string? PackName);
+
+    private readonly AdbService _adb;
+
+    public QqSyncService(AdbService adb)
+    {
+        _adb = adb;
+    }
+
+    public async Task<IReadOnlyList<QqPackInfo>> DiscoverPacksAsync(
+        string serial,
+        CancellationToken cancellationToken = default)
+    {
+        var script =
+            $"for f in {PackRemoteDirectory}/*/*.jtmp; do [ -f \"$f\" ] || continue; " +
+            "d=${f%/*}; id=${d##*/}; case \"$id\" in *[!0-9]*) continue;; esac; " +
+            "c=0; for g in \"$d\"/*; do [ -f \"$g\" ] || continue; b=${g##*/}; " +
+            "case \"$b\" in *[!0-9a-fA-F]*) continue;; esac; [ ${#b} -eq 32 ] && c=$((c+1)); done; " +
+            "[ \"$c\" -gt 0 ] || continue; " +
+            "echo \"@@FILE $(stat -c %Y \"$f\" 2>/dev/null)|$c|$id\"; " +
+            "cat \"$f\"; echo; done";
+
+        var output = await _adb.ShellAsync(serial, script, cancellationToken);
+
+        var packs = new List<QqPackInfo>();
+        foreach (var block in output.Split("@@FILE ", StringSplitOptions.RemoveEmptyEntries))
+        {
+            var newline = block.IndexOf('\n');
+            if (newline < 0) continue;
+
+            var header = block[..newline].Trim();
+            var json = block[(newline + 1)..];
+            var headerParts = header.Split('|', 3);
+            if (headerParts.Length != 3 || !int.TryParse(headerParts[1], out var count) || count < MinimumPackImages) continue;
+            var id = headerParts[2];
+            if (id.Length is < 1 or > 8 || !id.All(char.IsAsciiDigit)) continue;
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("id", out var metadataId)
+                    || metadataId.ValueKind != JsonValueKind.String || metadataId.GetString() != id
+                    || !root.TryGetProperty("name", out var label)
+                    || label.ValueKind != JsonValueKind.String
+                    || label.GetString() is not { } name || string.IsNullOrWhiteSpace(name)) continue;
+
+                var modified = long.TryParse(headerParts[0], out var epoch) && epoch is > 0 and <= 253402300799
+                    ? DateTimeOffset.FromUnixTimeSeconds(epoch) : DateTimeOffset.MinValue;
+                packs.Add(new QqPackInfo(id, name.Trim(), count, modified));
+            }
+            catch (JsonException) { }
+        }
+
+        return packs
+            .GroupBy((pack) => pack.Id)
+            .Select((group) => group.First())
+            .OrderByDescending((pack) => pack.ModifiedAt)
+            .ThenBy((pack) => pack.Name, StringComparer.CurrentCulture)
+            .ToList();
+    }
+
+    public async Task<SyncResult> SyncAsync(
+        LibraryStore library,
+        IProgress<SyncProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var reporter = progress ?? new Progress<SyncProgress>();
+        var startedAt = Stopwatch.StartNew();
+        var warnings = new List<string>();
+
+        reporter.Report(new SyncProgress("device", "正在检测设备…"));
+        var selection = await _adb.RequireDeviceAsync(cancellationToken);
+        var device = selection.Device;
+        var deviceLabel = device.Model ?? device.Serial;
+        reporter.Report(new SyncProgress("device", $"已连接 {deviceLabel}"));
+
+        reporter.Report(new SyncProgress("discover-packs", "正在查找手机 QQ 表情包缓存…"));
+        IReadOnlyList<QqPackInfo> packs;
+        try
+        {
+            packs = await DiscoverPacksAsync(device.Serial, cancellationToken);
+        }
+        catch (AdbException error)
+        {
+            warnings.Add(CleanPullError(error, "QQ 表情包列表"));
+            packs = Array.Empty<QqPackInfo>();
+        }
+
+        var stageDir = Path.Combine(Path.GetTempPath(), $"StickerPocket-sync-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(stageDir);
+
+        try
+        {
+            reporter.Report(new SyncProgress("pull-favorites", "正在拉取 QQ 收藏表情…"));
+            var favoritesDir = Path.Combine(stageDir, "favorites");
+            var favoritesPulled = false;
+            try
+            {
+                favoritesPulled = await _adb.PullAsync(
+                    device.Serial,
+                    FavoriteRemoteDirectory,
+                    favoritesDir,
+                    cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                warnings.Add(CleanPullError(error, "QQ 收藏表情"));
+            }
+
+            var entries = new List<SyncEntry>();
+            if (favoritesPulled)
+            {
+                entries.AddRange(CollectFavorites(favoritesDir)
+                    .Select((file) => new SyncEntry(file, null, null)));
+            }
+
+            var packImages = 0;
+            if (packs.Count > 0)
+            {
+                reporter.Report(new SyncProgress(
+                    "pull-packs",
+                    $"正在拉取 {packs.Count} 套 QQ 表情包…"));
+                var packsDir = Path.Combine(stageDir, "packs");
+                Directory.CreateDirectory(packsDir);
+
+                for (var index = 0; index < packs.Count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var pack = packs[index];
+                    var localDir = Path.Combine(packsDir, pack.Id);
+
+                    try
+                    {
+                        var pulled = await _adb.PullAsync(
+                            device.Serial,
+                            $"{PackRemoteDirectory}/{pack.Id}",
+                            localDir,
+                            cancellationToken);
+                        if (!pulled)
+                        {
+                            warnings.Add($"手机上未找到表情包「{pack.Name}」的缓存。");
+                        }
+                        else
+                        {
+                            var images = CollectPackImages(localDir, pack, warnings);
+                            packImages += images.Count;
+                            entries.AddRange(images);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception error)
+                    {
+                        warnings.Add(CleanPullError(error, $"表情包「{pack.Name}」"));
+                    }
+
+                    reporter.Report(new SyncProgress(
+                        "pull-packs",
+                        $"正在拉取表情包… {index + 1}/{packs.Count}",
+                        index + 1,
+                        packs.Count));
+                }
+            }
+
+            if (!favoritesPulled && entries.Count == 0)
+            {
+                var requested = packs.Count > 0
+                    ? "QQ 收藏或表情包"
+                    : "QQ 收藏表情";
+                throw new InvalidOperationException(
+                    $"未能从手机读取 {requested}。\n{string.Join("\n", warnings)}");
+            }
+
+            var total = entries.Count;
+            var favoriteCount = entries.Count((entry) => entry.PackId == null);
+
+            reporter.Report(new SyncProgress("scan", "正在解析 QQ 表情…", 0, total, 0, 0, 0));
+
+            var items = library.Data.Items;
+            var known = items.ToDictionary(item => item.Id);
+            var added = 0;
+            var duplicates = 0;
+            var skipped = 0;
+            var processed = 0;
+
+            foreach (var entry in entries)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                try
+                {
+                    var info = new FileInfo(entry.File);
+                    if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes)
+                    {
+                        skipped++;
+                    }
+                    else
+                    {
+                        var source = await File.ReadAllBytesAsync(entry.File, cancellationToken);
+                        var decoded = await Task.Run(
+                            () => ImageInspector.DecodeQqImage(source), cancellationToken);
+                        if (decoded == null)
+                        {
+                            skipped++;
+                        }
+                        else
+                        {
+                            var id = Convert.ToHexString(SHA256.HashData(decoded.Buffer)).ToLowerInvariant();
+                            if (known.TryGetValue(id, out var existing))
+                            {
+                                AddGroup(existing, entry);
+                                duplicates++;
+                            }
+                            else
+                            {
+                                var extension = ImageInspector.ExtensionForMime(decoded.Mime) ?? "bin";
+                                var fileName = $"{id}.{extension}";
+                                try
+                                {
+                                    await File.WriteAllBytesAsync(
+                                        Path.Combine(library.StickersDirectory, fileName),
+                                        decoded.Buffer,
+                                        cancellationToken);
+                                    var item = new LibraryItem
+                                    {
+                                        Id = id,
+                                        File = fileName,
+                                        Name = entry.PackId == null
+                                            ? "QQ 收藏表情"
+                                            : entry.PackName ?? "QQ 表情包",
+                                        Mime = decoded.Mime,
+                                        Width = decoded.Width,
+                                        Height = decoded.Height,
+                                        Bytes = decoded.Buffer.Length,
+                                        // 表情包也归入 QQ 来源，避免被收藏同步的清理逻辑误删
+                                        Source = "favorite",
+                                        PackId = entry.PackId,
+                                        Starred = false,
+                                        AddedAt = DateTimeOffset.UtcNow,
+                                        Origin = entry.PackId == null
+                                            ? Path.GetFileName(entry.File)
+                                            : $"{entry.PackId}/{Path.GetFileName(entry.File)}",
+                                        FilePath = Path.Combine(library.StickersDirectory, fileName),
+                                    };
+                                    AddGroup(item, entry);
+                                    known.Add(id, item);
+                                    items.Add(item);
+                                    added++;
+                                }
+                                catch (Exception error) when (error is not OperationCanceledException)
+                                {
+                                    warnings.Add($"保存 {Path.GetFileName(entry.File)} 失败：{error.Message}");
+                                    skipped++;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    skipped++;
+                }
+
+                processed++;
+                if (processed % 25 == 0 || processed == total)
+                {
+                    reporter.Report(new SyncProgress(
+                        "scan",
+                        $"正在解析 QQ 表情… {processed}/{total}",
+                        processed,
+                        total,
+                        added,
+                        duplicates,
+                        skipped));
+                }
+            }
+
+            reporter.Report(new SyncProgress(
+                "finish",
+                "正在整理表情库…",
+                processed,
+                total,
+                added,
+                duplicates,
+                skipped));
+
+            library.Data.Items.Sort((left, right) => right.AddedAt.CompareTo(left.AddedAt));
+            await library.SaveAsync();
+
+            return new SyncResult(
+                device.Serial,
+                device.Model,
+                favoriteCount,
+                added,
+                duplicates,
+                skipped,
+                0,
+                warnings,
+                library.Data.Items.Count,
+                startedAt.ElapsedMilliseconds,
+                packImages);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true);
+            }
+            catch
+            {
+                // 临时目录清理失败不影响同步结果
+            }
+        }
+    }
+
+    private static List<string> CollectFavorites(string root)
+    {
+        var files = new List<string>();
+        var queue = new Stack<string>();
+        queue.Push(root);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Pop();
+            string[] entries;
+            try
+            {
+                entries = Directory.GetFileSystemEntries(current);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var entry in entries)
+            {
+                try
+                {
+                    if (Directory.Exists(entry))
+                    {
+                        queue.Push(entry);
+                    }
+                    else if (File.Exists(entry) && !Path.GetFileName(entry).StartsWith('.'))
+                    {
+                        files.Add(entry);
+                    }
+                }
+                catch
+                {
+                    // 跳过无法访问的条目
+                }
+            }
+        }
+
+        return files;
+    }
+
+    private static List<SyncEntry> CollectPackImages(
+        string directory,
+        QqPackInfo pack,
+        List<string> warnings)
+    {
+        var files = new List<SyncEntry>();
+        IEnumerable<string> entries;
+        try
+        {
+            entries = Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly);
+        }
+        catch
+        {
+            warnings.Add($"无法读取表情包「{pack.Name}」的文件。");
+            return files;
+        }
+
+        foreach (var file in entries)
+        {
+            var name = Path.GetFileName(file);
+            if (name.Length != 32 || !name.All(Uri.IsHexDigit)) continue;
+            files.Add(new SyncEntry(file, pack.Id, pack.Name));
+        }
+
+        if (files.Count == 0)
+        {
+            warnings.Add($"表情包「{pack.Name}」没有可导入的图片缓存。");
+        }
+
+        return files;
+    }
+
+    private static void AddGroup(LibraryItem item, SyncEntry entry)
+    {
+        item.PhoneImportGroups.TryAdd(entry.PackId ?? "", entry.PackName ?? "我的收藏");
+    }
+
+    private static string CleanPullError(Exception error, string label, string? missingHint = null)
+    {
+        var output = $"{error.Message}\n{(error as AdbException)?.StandardError}\n{(error as AdbException)?.StandardOutput}";
+        if (MissingDirectoryPattern().IsMatch(output))
+        {
+            return $"手机上未找到「{label}」目录（{missingHint ?? "QQ 里可能还没有缓存"}）。";
+        }
+
+        var firstLine = error.Message.Split('\n').FirstOrDefault()?.Trim() ?? error.Message;
+        return $"拉取{label}失败：{firstLine}";
+    }
+
+    [GeneratedRegex("does not exist|cannot stat|No such file", RegexOptions.IgnoreCase)]
+    private static partial Regex MissingDirectoryPattern();
+}

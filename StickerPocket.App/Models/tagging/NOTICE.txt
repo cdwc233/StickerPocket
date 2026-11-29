@@ -1,0 +1,8 @@
+MobileCLIP-S0 image encoder
+Source: https://huggingface.co/Xenova/mobileclip_s0
+Upstream: https://github.com/apple/ml-mobileclip
+License: Apple Sample Code License (see LICENSE-MobileCLIP.txt)
+
+The ONNX vision encoder is redistributed unmodified. The tag label
+embeddings in tag_embeddings.bin were generated locally from fixed label
+prompts with the MobileCLIP-S0 text encoder and contain no user data.

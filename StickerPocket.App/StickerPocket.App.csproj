@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Version>1.0.0</Version>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>StickerPocket</RootNamespace>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
+    <PackageReference Include="Sdcb.SimdPaddleOCR" Version="2.0.0" />
+    <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\appicon.svg">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\Brands\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="tools\wechat-wxam-decode.py">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="tools\douyin-page.js">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="tools\gifenc.js">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Models\tagging\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- 只保留简体中文的 WinUI 运行时资源，删除其余语言的 .mui 目录 -->
+  <Target Name="TrimNonZhCnMuiLanguages" AfterTargets="Build;Publish">
+    <ItemGroup>
+      <_OutRoots Include="$([System.IO.Path]::GetFullPath('$(OutDir)'))" Condition="'$(OutDir)' != ''" />
+      <_OutRoots Include="$([System.IO.Path]::GetFullPath('$(PublishDir)'))" Condition="'$(PublishDir)' != '' And Exists('$(PublishDir)')" />
+      <_OutputDirs Include="$([System.IO.Directory]::GetDirectories('%(_OutRoots.Identity)'))" />
+    </ItemGroup>
+    <RemoveDir Directories="@(_OutputDirs)"
+        Condition="Exists('%(_OutputDirs.Identity)\Microsoft.ui.xaml.dll.mui') And '%(_OutputDirs.Filename)' != 'zh-CN'" />
+  </Target>
+
+  <!-- dotnet publish 不会带走应用自身的资源索引（*.pri），缺失会导致启动即崩（0xC000027B） -->
+  <Target Name="CopyAppPriToPublish" AfterTargets="Publish">
+    <Copy SourceFiles="$(OutDir)$(AssemblyName).pri" DestinationFolder="$(PublishDir)"
+        Condition="Exists('$(OutDir)$(AssemblyName).pri')" />
+  </Target>
+</Project>
