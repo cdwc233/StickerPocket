@@ -1,12 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect x="115" y="130" width="240" height="250" rx="48"
-        transform="rotate(-13 235 255)" fill="#FF9A83"/>
-  <rect x="162" y="100" width="240" height="250" rx="48"
-        transform="rotate(9 282 225)" fill="#45B8F0"/>
-  <rect x="120" y="150" width="272" height="250" rx="52" fill="#7957F5"/>
-  <circle cx="215" cy="245" r="13" fill="#fff"/>
-  <circle cx="300" cy="245" r="13" fill="#fff"/>
-  <path d="M215 295 Q258 337 300 295" fill="none"
-        stroke="#fff" stroke-width="14" stroke-linecap="round"/>
-  <path d="M338 150 L392 204 L338 204Z" fill="#BCAEFF"/>
+  <!-- 内容整体放大并居中：原造型只占画布约 64%，四周留白过大导致系统图标偏小 -->
+  <g transform="translate(256 256) scale(1.42) translate(-255.02 -243.28)">
+    <rect x="115" y="130" width="240" height="250" rx="48"
+          transform="rotate(-13 235 255)" fill="#FF9A83"/>
+    <rect x="162" y="100" width="240" height="250" rx="48"
+          transform="rotate(9 282 225)" fill="#45B8F0"/>
+    <rect x="120" y="150" width="272" height="250" rx="52" fill="#7957F5"/>
+    <circle cx="215" cy="245" r="13" fill="#fff"/>
+    <circle cx="300" cy="245" r="13" fill="#fff"/>
+    <path d="M215 295 Q258 337 300 295" fill="none"
+          stroke="#fff" stroke-width="14" stroke-linecap="round"/>
+    <path d="M338 150 L392 204 L338 204Z" fill="#BCAEFF"/>
+  </g>
 </svg>

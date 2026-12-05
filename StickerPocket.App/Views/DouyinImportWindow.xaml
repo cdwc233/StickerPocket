@@ -77,14 +77,9 @@
                     <Button
                         x:Name="FetchButton"
                         Click="OnFetchClick"
-                        Content="读取收藏表情"
+                        Content="读取并导入收藏表情"
                         IsEnabled="False"
                         Style="{StaticResource AccentButtonStyle}" />
-                    <Button
-                        x:Name="ImportButton"
-                        Click="OnImportClick"
-                        Content="开始导入"
-                        IsEnabled="False" />
                 </StackPanel>
 
                 <StackPanel

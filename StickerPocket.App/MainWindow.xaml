@@ -31,6 +31,6 @@
             </StackPanel>
         </Grid>
 
-        <views:LibraryPage Grid.Row="1" />
+        <ContentControl x:Name="PageHost" Grid.Row="1" />
     </Grid>
 </Window>

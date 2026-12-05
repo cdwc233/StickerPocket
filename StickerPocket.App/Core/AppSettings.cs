@@ -13,9 +13,27 @@ public sealed class AppSettings
     };
 
     public string Theme { get; set; } = "system";
+
+    /// <summary>主题色："system" 跟随 Windows，或 #RRGGBB 形式的预制颜色。</summary>
+    public string AccentColor { get; set; } = AccentPalette.System;
     public string? AdbPath { get; set; }
     public bool OcrEnabled { get; set; } = true;
     public bool TaggingEnabled { get; set; } = true;
+
+    /// <summary>手动指定的电脑 QQ 目录：可以是账号目录，也可以是它的上级根目录。</summary>
+    public string? PcQqDirectory { get; set; }
+
+    /// <summary>手动指定的微信目录：可以是账号目录、xwechat_files 或它的上级目录。</summary>
+    public string? WeChatDirectory { get; set; }
+
+    /// <summary>导入电脑 QQ 时使用的账号目录名；为空则取最近活跃的账号。</summary>
+    public string? PcQqAccount { get; set; }
+
+    /// <summary>导入微信时使用的账号目录名；为空则取最近活跃的账号。</summary>
+    public string? WeChatAccount { get; set; }
+
+    /// <summary>导入手机 QQ 时使用的 QQ 号；为空表示读取全部账号的收藏。</summary>
+    public string? PhoneQqAccount { get; set; }
 
     public static AppSettings Load(string dataDirectory)
     {

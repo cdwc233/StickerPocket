@@ -20,67 +20,107 @@ public sealed class PcQqImportService
         ".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp",
     };
 
-    public PcQqSource? FindSource()
+    /// <summary>
+    /// 扫描所有可用的电脑 QQ 账号。configuredDirectory 为用户在设置里手动指定的目录，
+    /// 优先扫描；它可以是账号目录本身，也可以是包含多个账号的上级目录。
+    /// </summary>
+    public List<PcQqSource> FindSources(string? configuredDirectory = null)
     {
         var candidates = new List<PcQqSource>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var root in EnumerateTencentFilesRoots())
+        foreach (var root in EnumerateRoots(configuredDirectory))
         {
             if (!Directory.Exists(root)) continue;
 
-            IEnumerable<string> userDirectories;
+            foreach (var userDirectory in EnumerateAccountDirectories(root))
+            {
+                if (!seen.Add(userDirectory)) continue;
+                candidates.Add(DescribeSource(userDirectory));
+            }
+        }
+
+        return candidates
+            .OrderByDescending((source) => source.FavoriteFileCount)
+            .ThenByDescending((source) => source.ModifiedAt)
+            .ToList();
+    }
+
+    /// <summary>
+    /// 账号目录本身算一个；否则在它的一级子目录里找。
+    /// 手动选中盘根等更高层目录时，再多探一层常见的 Tencent Files 容器。
+    /// </summary>
+    private static IEnumerable<string> EnumerateAccountDirectories(string root)
+    {
+        if (IsAccountDirectory(root))
+        {
+            yield return root;
+            yield break;
+        }
+
+        foreach (var container in new[] { root, Path.Combine(root, "Tencent Files") })
+        {
+            string[] entries;
             try
             {
-                userDirectories = Directory.EnumerateDirectories(root);
+                entries = Directory.GetDirectories(container);
             }
             catch
             {
                 continue;
             }
 
-            foreach (var userDirectory in userDirectories)
+            foreach (var entry in entries)
             {
-                var qqNumber = Path.GetFileName(userDirectory);
-                if (qqNumber.Length < 5 || !qqNumber.All(char.IsDigit)) continue;
-
-                var emojiRoot = Path.Combine(userDirectory, "nt_qq", "nt_data", "Emoji");
-                var emojiDirectory = Path.Combine(emojiRoot, "personal_emoji", "Ori");
-                var thumbDirectory = Path.Combine(emojiRoot, "personal_emoji", "Thumb");
-
-                var favoriteFileCount = CountFavorites(emojiDirectory, thumbDirectory);
-                if (favoriteFileCount == 0) continue;
-
-                candidates.Add(new PcQqSource(
-                    userDirectory,
-                    emojiDirectory,
-                    thumbDirectory,
-                    qqNumber,
-                    favoriteFileCount,
-                    MaxModifiedAt(emojiDirectory, thumbDirectory)));
+                if (IsAccountDirectory(entry)) yield return entry;
             }
         }
+    }
 
-        return candidates
-            .OrderByDescending((source) => source.ModifiedAt)
-            .ThenByDescending((source) => source.FavoriteFileCount)
-            .FirstOrDefault();
+    private static bool IsAccountDirectory(string directory)
+    {
+        try
+        {
+            return Directory.Exists(Path.Combine(directory, "nt_qq", "nt_data", "Emoji"));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static PcQqSource DescribeSource(string userDirectory)
+    {
+        var emojiRoot = Path.Combine(userDirectory, "nt_qq", "nt_data", "Emoji");
+        var emojiDirectory = Path.Combine(emojiRoot, "personal_emoji", "Ori");
+        var thumbDirectory = Path.Combine(emojiRoot, "personal_emoji", "Thumb");
+
+        return new PcQqSource(
+            userDirectory,
+            emojiDirectory,
+            thumbDirectory,
+            Path.GetFileName(userDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+            CountFavorites(emojiDirectory, thumbDirectory),
+            MaxModifiedAt(emojiDirectory, thumbDirectory));
     }
 
     public async Task<SyncResult> ImportAsync(
         LibraryStore library,
         IProgress<SyncProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PcQqSource? source = null)
     {
         var reporter = progress ?? new Progress<SyncProgress>();
         var startedAt = Stopwatch.StartNew();
         var warnings = new List<string>();
 
         reporter.Report(new SyncProgress("pcqq-detect", "正在查找电脑 QQ 表情…"));
-        var source = FindSource();
+        source ??= FindSources().FirstOrDefault();
         if (source == null)
         {
             throw new InvalidOperationException(
-                "未找到电脑 QQ 的收藏表情目录。请先登录 QQNT，并确认已有收藏表情。");
+                "未找到电脑 QQ 的收藏表情目录。请先登录 QQNT，并确认已有收藏表情；" +
+                "若 QQ 数据目录不在默认位置，请在「设置 → 表情来源」里手动指定。");
         }
 
         var thumbStems = LoadThumbnailStems(source.ThumbDirectory);
@@ -223,6 +263,31 @@ public sealed class PcQqImportService
             warnings,
             library.Data.Items.Count,
             startedAt.ElapsedMilliseconds);
+    }
+
+    private static IEnumerable<string> EnumerateRoots(string? configuredDirectory)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(configuredDirectory))
+        {
+            string configured;
+            try
+            {
+                configured = Path.GetFullPath(configuredDirectory.Trim());
+            }
+            catch
+            {
+                configured = "";
+            }
+
+            if (configured.Length > 0 && seen.Add(configured)) yield return configured;
+        }
+
+        foreach (var candidate in EnumerateTencentFilesRoots())
+        {
+            if (seen.Add(candidate)) yield return candidate;
+        }
     }
 
     private static IEnumerable<string> EnumerateTencentFilesRoots()

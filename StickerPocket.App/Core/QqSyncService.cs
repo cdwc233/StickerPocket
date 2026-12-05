@@ -11,6 +11,9 @@ public sealed record QqPackInfo(
     int ImageCount,
     DateTimeOffset ModifiedAt);
 
+/// <summary>手机 QQ 账号：Uin 为完整 QQ 号，Suffix 为收藏文件名使用的前缀（QQ 号后 6 位）。</summary>
+public sealed record QqPhoneAccount(string Uin, string Suffix, int FavoriteCount);
+
 public sealed record SyncProgress(
     string Stage,
     string Message,
@@ -39,6 +42,8 @@ public sealed partial class QqSyncService
         "/sdcard/Android/data/com.tencent.mobileqq/Tencent/QQ_Favorite";
     private const string PackRemoteDirectory =
         "/sdcard/Android/data/com.tencent.mobileqq/Tencent/MobileQQ/.emotionsm";
+    private const string AccountRemoteDirectory =
+        "/sdcard/Android/data/com.tencent.mobileqq/Tencent/MobileQQ";
     private const int MinimumPackImages = 16;
     private const long MaxFileBytes = 60L * 1024 * 1024;
 
@@ -104,10 +109,67 @@ public sealed partial class QqSyncService
             .ToList();
     }
 
+    /// <summary>
+    /// 列出手机上登录过的 QQ 账号及其收藏数量。
+    /// QQ 收藏文件名以 QQ 号后 6 位开头（例如 2241830325 → 830325），据此可以按账号拆分；
+    /// 表情包缓存（.emotionsm）是应用级共用数据，元数据里没有账号信息，无法按账号区分。
+    /// </summary>
+    public async Task<IReadOnlyList<QqPhoneAccount>> DiscoverAccountsAsync(
+        string serial,
+        CancellationToken cancellationToken = default)
+    {
+        var script =
+            $"ls {AccountRemoteDirectory} 2>/dev/null | grep '^[0-9][0-9]*$'; echo '@@'; " +
+            $"ls {FavoriteRemoteDirectory} 2>/dev/null | cut -c1-6 | sort | uniq -c";
+
+        var output = await _adb.ShellAsync(serial, script, cancellationToken);
+        var blocks = output.Split("@@");
+        var uins = blocks[0]
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select((line) => line.Trim())
+            .Where((line) => line.Length >= 5 && line.All(char.IsAsciiDigit))
+            .ToList();
+
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (blocks.Length > 1)
+        {
+            foreach (var line in blocks[1].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var fields = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (fields.Length != 2) continue;
+                if (!int.TryParse(fields[0], out var count)) continue;
+                if (fields[1].Length == 0 || !fields[1].All(char.IsAsciiDigit)) continue;
+                counts[fields[1]] = count;
+            }
+        }
+
+        var accounts = new List<QqPhoneAccount>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var uin in uins)
+        {
+            var suffix = uin.Length >= 6 ? uin[^6..] : uin;
+            counts.TryGetValue(suffix, out var count);
+            accounts.Add(new QqPhoneAccount(uin, suffix, count));
+            seen.Add(suffix);
+        }
+
+        // 收藏里出现、但账号目录已不存在的（退出登录后被清理）也列出来，避免漏掉表情
+        foreach (var (suffix, count) in counts)
+        {
+            if (seen.Add(suffix)) accounts.Add(new QqPhoneAccount(suffix, suffix, count));
+        }
+
+        return accounts
+            .OrderByDescending((account) => account.FavoriteCount)
+            .ThenBy((account) => account.Uin, StringComparer.Ordinal)
+            .ToList();
+    }
+
     public async Task<SyncResult> SyncAsync(
         LibraryStore library,
         IProgress<SyncProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? accountSuffix = null)
     {
         var reporter = progress ?? new Progress<SyncProgress>();
         var startedAt = Stopwatch.StartNew();
@@ -159,8 +221,16 @@ public sealed partial class QqSyncService
             var entries = new List<SyncEntry>();
             if (favoritesPulled)
             {
-                entries.AddRange(CollectFavorites(favoritesDir)
-                    .Select((file) => new SyncEntry(file, null, null)));
+                var favorites = CollectFavorites(favoritesDir);
+                if (!string.IsNullOrEmpty(accountSuffix))
+                {
+                    favorites = favorites
+                        .Where((file) => Path.GetFileName(file)
+                            .StartsWith(accountSuffix, StringComparison.Ordinal))
+                        .ToList();
+                }
+
+                entries.AddRange(favorites.Select((file) => new SyncEntry(file, null, null)));
             }
 
             var packImages = 0;

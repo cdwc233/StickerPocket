@@ -167,6 +167,12 @@
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                             Text="收藏与表情包统一导入；电脑 QQ 仅支持收藏"
                                                             TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            x:Name="PcQqAccountHint"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Text="电脑 QQ 账号：正在扫描…"
+                                                            TextWrapping="Wrap" />
                                                     </StackPanel>
 
                                                     <StackPanel
@@ -227,6 +233,12 @@
                                                             FontSize="12"
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                             Text="收藏与已添加表情包；需先登录并保持微信运行"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            x:Name="WechatAccountHint"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Text="微信账号：正在扫描…"
                                                             TextWrapping="Wrap" />
                                                     </StackPanel>
 
@@ -682,6 +694,199 @@
                                                     <x:String>浅色</x:String>
                                                     <x:String>深色</x:String>
                                                 </RadioButtons>
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock FontSize="13" FontWeight="SemiBold" Text="主题色" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <Button
+                                                            x:Name="AccentSystemButton"
+                                                            MinWidth="0"
+                                                            Padding="0"
+                                                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                            BorderThickness="0"
+                                                            Click="OnAccentSystemClick">
+                                                            <Border
+                                                                x:Name="AccentSystemRing"
+                                                                Height="32"
+                                                                Padding="2"
+                                                                VerticalAlignment="Center"
+                                                                BorderBrush="Transparent"
+                                                                BorderThickness="2"
+                                                                CornerRadius="16">
+                                                                <TextBlock
+                                                                    Margin="10,0,10,0"
+                                                                    VerticalAlignment="Center"
+                                                                    FontSize="12"
+                                                                    Text="跟随 Windows" />
+                                                            </Border>
+                                                        </Button>
+                                                        <StackPanel x:Name="AccentPanel" Orientation="Horizontal" Spacing="8" />
+                                                        <Button
+                                                            x:Name="AccentCustomButton"
+                                                            MinWidth="0"
+                                                            Padding="0"
+                                                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                            BorderThickness="0"
+                                                            Click="OnAccentCustomClick">
+                                                            <Border
+                                                                x:Name="AccentCustomRing"
+                                                                Height="32"
+                                                                Padding="2"
+                                                                VerticalAlignment="Center"
+                                                                BorderBrush="Transparent"
+                                                                BorderThickness="2"
+                                                                CornerRadius="16">
+                                                                <StackPanel
+                                                                    Margin="10,0,10,0"
+                                                                    VerticalAlignment="Center"
+                                                                    Orientation="Horizontal">
+                                                                    <Ellipse
+                                                                        x:Name="AccentCustomDot"
+                                                                        Width="14"
+                                                                        Height="14"
+                                                                        VerticalAlignment="Center"
+                                                                        Fill="#A0A0A0" />
+                                                                    <TextBlock
+                                                                        Margin="6,0,0,0"
+                                                                        VerticalAlignment="Center"
+                                                                        FontSize="12"
+                                                                        Text="自定义…" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="14">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock FontSize="15" FontWeight="SemiBold" Text="表情来源" />
+                                                    <TextBlock
+                                                        FontSize="12.5"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="自动扫描本机 QQ、微信的数据目录。若你改过安装位置或数据目录位置，可在这里手动指定；登录过多个账号时，在下拉框里选择要导入的账号。"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+
+                                                <Border
+                                                    Padding="14"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="10">
+                                                    <StackPanel Spacing="10">
+                                                        <Grid>
+                                                            <TextBlock
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Text="电脑 QQ" />
+                                                            <Border
+                                                                Padding="10,5"
+                                                                HorizontalAlignment="Right"
+                                                                VerticalAlignment="Top"
+                                                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                                CornerRadius="6">
+                                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                                    <Ellipse
+                                                                        x:Name="QqSourceDot"
+                                                                        Width="7"
+                                                                        Height="7"
+                                                                        VerticalAlignment="Center"
+                                                                        Fill="#C4C7D4" />
+                                                                    <TextBlock
+                                                                        x:Name="QqSourceStatus"
+                                                                        FontSize="12"
+                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                        Text="正在扫描…" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </Grid>
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="「手动选择目录…」可选：QQ 号文件夹（如 D:\Tencent Files\123456）或它的上级目录（如 D:\Tencent Files）。"
+                                                            TextWrapping="Wrap" />
+                                                        <ComboBox
+                                                            x:Name="QqAccountBox"
+                                                            HorizontalAlignment="Stretch"
+                                                            DisplayMemberPath="Display"
+                                                            PlaceholderText="未找到账号"
+                                                            SelectionChanged="OnQqAccountChanged" />
+                                                        <TextBlock
+                                                            x:Name="QqSourcePath"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            IsTextSelectionEnabled="True"
+                                                            TextWrapping="Wrap" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Button x:Name="QqRescanButton" Click="OnQqRescanClick" Content="重新扫描" />
+                                                            <Button x:Name="QqChooseButton" Click="OnQqChooseDirectoryClick" Content="手动选择目录…" />
+                                                            <Button x:Name="QqResetButton" Click="OnQqResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <Border
+                                                    Padding="14"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="10">
+                                                    <StackPanel Spacing="10">
+                                                        <Grid>
+                                                            <TextBlock
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Text="电脑微信" />
+                                                            <Border
+                                                                Padding="10,5"
+                                                                HorizontalAlignment="Right"
+                                                                VerticalAlignment="Top"
+                                                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                                CornerRadius="6">
+                                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                                    <Ellipse
+                                                                        x:Name="WechatSourceDot"
+                                                                        Width="7"
+                                                                        Height="7"
+                                                                        VerticalAlignment="Center"
+                                                                        Fill="#C4C7D4" />
+                                                                    <TextBlock
+                                                                        x:Name="WechatSourceStatus"
+                                                                        FontSize="12"
+                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                        Text="正在扫描…" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </Grid>
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="「手动选择目录…」可选：wxid_ 开头的账号文件夹、xwechat_files 文件夹，或它的上级目录（如 D:\Tencent Files\WeChat）。"
+                                                            TextWrapping="Wrap" />
+                                                        <ComboBox
+                                                            x:Name="WechatAccountBox"
+                                                            HorizontalAlignment="Stretch"
+                                                            DisplayMemberPath="Display"
+                                                            PlaceholderText="未找到账号"
+                                                            SelectionChanged="OnWechatAccountChanged" />
+                                                        <TextBlock
+                                                            x:Name="WechatSourcePath"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            IsTextSelectionEnabled="True"
+                                                            TextWrapping="Wrap" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Button x:Name="WechatRescanButton" Click="OnWechatRescanClick" Content="重新扫描" />
+                                                            <Button x:Name="WechatChooseButton" Click="OnWechatChooseDirectoryClick" Content="手动选择目录…" />
+                                                            <Button x:Name="WechatResetButton" Click="OnWechatResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
                                             </StackPanel>
                                         </Border>
 
@@ -711,44 +916,43 @@
                                                         </StackPanel>
                                                     </Border>
                                                 </Grid>
-                                                <Grid ColumnSpacing="12">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel Spacing="3">
-                                                        <TextBlock
-                                                            FontSize="12"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            Text="版本与路径" />
-                                                        <TextBlock
-                                                            x:Name="SettingsAdbDetail"
-                                                            FontSize="12"
-                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                            IsTextSelectionEnabled="True"
-                                                            TextWrapping="Wrap" />
-                                                        <TextBlock
-                                                            x:Name="SettingsAdbMessage"
-                                                            FontSize="12"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            TextWrapping="Wrap" />
-                                                    </StackPanel>
-                                                    <StackPanel
-                                                        Grid.Column="1"
-                                                        VerticalAlignment="Center"
-                                                        Spacing="8">
-                                                        <Button
-                                                            x:Name="SettingsAdbRefreshButton"
-                                                            HorizontalAlignment="Stretch"
-                                                            Click="OnRefreshAdbClick"
-                                                            Content="重新检测" />
-                                                        <Button
-                                                            x:Name="ChooseAdbButton"
-                                                            HorizontalAlignment="Stretch"
-                                                            Click="OnChooseAdbClick"
-                                                            Content="选择本地 ADB" />
-                                                    </StackPanel>
-                                                </Grid>
+                                                <TextBlock
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="「选择本地 ADB…」请选择 adb.exe（Android SDK Platform-Tools 目录下的那个，例如 C:\Users\你的用户名\AppData\Local\Android\Sdk\platform-tools\adb.exe）。"
+                                                    TextWrapping="Wrap" />
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="版本与路径" />
+                                                    <TextBlock
+                                                        x:Name="SettingsAdbDetail"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        IsTextSelectionEnabled="True"
+                                                        TextWrapping="Wrap" />
+                                                    <TextBlock
+                                                        x:Name="SettingsAdbMessage"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <Button
+                                                        x:Name="SettingsAdbRefreshButton"
+                                                        Click="OnRefreshAdbClick"
+                                                        Content="重新检测" />
+                                                    <Button
+                                                        x:Name="ChooseAdbButton"
+                                                        Click="OnChooseAdbClick"
+                                                        Content="选择本地 ADB…" />
+                                                    <Button
+                                                        x:Name="ClearAdbButton"
+                                                        Click="OnClearAdbClick"
+                                                        Content="清除手动选择"
+                                                        Visibility="Collapsed" />
+                                                </StackPanel>
                                             </StackPanel>
                                         </Border>
 
@@ -1178,6 +1382,26 @@
         </Grid>
 
         <ContentDialog
+            x:Name="AccentDialog"
+            Title="自定义主题色"
+            PrimaryButtonText="使用"
+            PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+            CloseButtonText="取消"
+            DefaultButton="Primary">
+            <StackPanel Spacing="12">
+                <ColorPicker
+                    x:Name="AccentColorPicker"
+                    IsAlphaEnabled="False"
+                    IsHexInputVisible="True" />
+                <TextBlock
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="确定后立即应用到整个应用。"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </ContentDialog>
+
+        <ContentDialog
             x:Name="PhoneImportDialog"
             Title="导入手机 QQ"
             PrimaryButtonText="读取收藏和表情包"
@@ -1236,6 +1460,28 @@
                             FontSize="12"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Visibility="Collapsed"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Padding="14"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    CornerRadius="10">
+                    <StackPanel Spacing="8">
+                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="选择账号" />
+                        <ComboBox
+                            x:Name="PhoneAccountBox"
+                            HorizontalAlignment="Stretch"
+                            DisplayMemberPath="Display"
+                            IsEnabled="False"
+                            PlaceholderText="正在读取手机 QQ 账号…"
+                            SelectionChanged="OnPhoneAccountChanged" />
+                        <TextBlock
+                            x:Name="PhoneAccountHint"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="收藏按账号区分；表情包缓存是应用共用数据，不区分账号，会一并导入。"
                             TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>

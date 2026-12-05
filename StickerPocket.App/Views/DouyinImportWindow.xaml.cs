@@ -39,6 +39,7 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
     private List<DouyinEmojiItem> _items = new();
     private bool _busy;
     private bool _closed;
+    private bool _cancelRequested;
 
     public DouyinImportWindow(LibraryStore cache)
     {
@@ -198,7 +199,7 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
 
         await InjectScriptsAsync();
         SetBusy(false);
-        SetStatus("请在页面上完成登录，然后点击「读取收藏表情」。", indeterminate: false);
+        SetStatus("请在页面上完成登录，然后点击「读取并导入收藏表情」。", indeterminate: false);
     }
 
     private async Task InjectScriptsAsync()
@@ -320,7 +321,7 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
         }
 
         var animated = _items.Count(item => item.Animated);
-        SetStatus($"已收集 {_items.Count} 个（动图 {animated}，静态 {_items.Count - animated}），本次新增 {added} 个。", indeterminate: false);
+        SetStatus($"已读取 {_items.Count} 个（动图 {animated}，静态 {_items.Count - animated}），本次新增 {added} 个，正在开始导入…", indeterminate: false);
     }
 
     private void OnScriptError(JsonElement root)
@@ -531,6 +532,31 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
         if (_busy || _core == null) return;
 
         SetBusy(true);
+        if (!await FetchListAsync())
+        {
+            SetBusy(false);
+            return;
+        }
+
+        if (_cancelRequested)
+        {
+            _completion.TrySetResult(null);
+            Close();
+            return;
+        }
+
+        if (_items.Count == 0)
+        {
+            SetBusy(false);
+            return;
+        }
+
+        await RunImportAsync();
+    }
+
+    /// <summary>读取收藏清单；失败时状态栏已给出提示并返回 false，避免拿上一轮的旧清单去导入。</summary>
+    private async Task<bool> FetchListAsync()
+    {
         SetStatus("正在读取收藏表情…", indeterminate: true);
 
         _pendingList = new TaskCompletionSource<IReadOnlyList<DouyinEmojiItem>>(
@@ -538,17 +564,18 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
 
         try
         {
-            await _core.ExecuteScriptAsync("window.__memesyncDouyin ? window.__memesyncDouyin.fetchList() : 0");
+            await _core!.ExecuteScriptAsync("window.__memesyncDouyin ? window.__memesyncDouyin.fetchList() : 0");
             await _pendingList.Task.WaitAsync(TimeSpan.FromSeconds(120));
+            return true;
         }
         catch (Exception error)
         {
             SetStatus($"读取失败：{error.Message}。请确认已登录后重试。", indeterminate: false);
+            return false;
         }
         finally
         {
             _pendingList = null;
-            SetBusy(false);
         }
     }
 
@@ -558,13 +585,10 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
         var ready = !busy && _core != null;
         RefreshButton.IsEnabled = ready;
         FetchButton.IsEnabled = ready;
-        ImportButton.IsEnabled = ready && _items.Count > 0;
     }
 
-    private async void OnImportClick(object sender, RoutedEventArgs e)
+    private async Task RunImportAsync()
     {
-        if (_busy || _core == null || _items.Count == 0) return;
-
         SetBusy(true);
         Progress.IsIndeterminate = true;
         Progress.Value = 0;
@@ -621,11 +645,16 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
         _cancellation.Cancel();
-        if (!_busy)
+        if (_busy)
         {
-            _completion.TrySetResult(null);
-            Close();
+            // 读取阶段无法中断脚本，等当前步骤返回后在 OnFetchClick 里收尾
+            _cancelRequested = true;
+            SetStatus("正在取消…", indeterminate: true);
+            return;
         }
+
+        _completion.TrySetResult(null);
+        Close();
     }
 
     private void OnClosed(object sender, WindowEventArgs args)

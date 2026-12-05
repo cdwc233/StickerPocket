@@ -184,29 +184,48 @@ public sealed class AdbService
         return Directory.Exists(localDirectory) || File.Exists(localDirectory);
     }
 
-    private static IReadOnlyList<string> AdbCandidates()
+    /// <summary>常见的 adb.exe 所在目录，顺序与自动检测一致；也供文件选择框定位起始位置。</summary>
+    public static IReadOnlyList<string> CandidateDirectories()
     {
-        var candidates = new List<string>();
+        var directories = new List<string>();
+
         var configured = Environment.GetEnvironmentVariable("ADB_PATH");
-        if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            var directory = Path.GetDirectoryName(configured);
+            if (!string.IsNullOrWhiteSpace(directory)) directories.Add(directory);
+        }
 
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (!string.IsNullOrEmpty(localAppData))
         {
-            candidates.Add(Path.Combine(localAppData, "Android", "Sdk", "platform-tools", "adb.exe"));
+            directories.Add(Path.Combine(localAppData, "Android", "Sdk", "platform-tools"));
         }
 
         foreach (var variable in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
         {
             var root = Environment.GetEnvironmentVariable(variable);
-            if (!string.IsNullOrWhiteSpace(root))
-            {
-                candidates.Add(Path.Combine(root, "platform-tools", "adb.exe"));
-            }
+            if (!string.IsNullOrWhiteSpace(root)) directories.Add(Path.Combine(root, "platform-tools"));
         }
 
-        var managed = Path.Combine(ManagedToolsDirectory, "adb.exe");
-        if (File.Exists(managed)) candidates.Add(managed);
+        directories.Add(ManagedToolsDirectory);
+
+        return directories.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static IReadOnlyList<string> AdbCandidates()
+    {
+        var candidates = new List<string>();
+
+        var configured = Environment.GetEnvironmentVariable("ADB_PATH");
+        if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
+
+        foreach (var directory in CandidateDirectories())
+        {
+            var exe = Path.Combine(directory, "adb.exe");
+            if (File.Exists(exe)) candidates.Add(exe);
+        }
+
         candidates.Add("adb");
         return candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }

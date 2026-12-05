@@ -11,6 +11,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "表情口袋 · StickerPocket";
+        PageHost.Content = new Views.LibraryPage();
         RootLayout.RequestedTheme = ((App)Application.Current).Settings.ToElementTheme();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
@@ -34,6 +35,16 @@ public sealed partial class MainWindow : Window
     public void ApplyTheme(ElementTheme theme)
     {
         RootLayout.RequestedTheme = theme;
+    }
+
+    /// <summary>
+    /// 重建页面：控件样式里的强调色画刷在创建时就固定了，改资源不会让已存在的控件变色，
+    /// 只能让它们重新创建。重建时保留当前所在的导航分区。
+    /// </summary>
+    public void ReloadContent()
+    {
+        var section = (PageHost.Content as Views.LibraryPage)?.CurrentSection;
+        PageHost.Content = new Views.LibraryPage(section);
     }
 
     private void ApplyTitleBarColors()

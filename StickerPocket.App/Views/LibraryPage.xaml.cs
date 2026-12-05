@@ -39,8 +39,10 @@ public sealed partial class LibraryPage : Page
     private bool _syncing;
     private bool _deviceRefreshing;
     private bool _adbAvailable;
+    private string? _detectedAdbPath;
     private bool _phoneDeviceReady;
     private bool _phoneDialogOpen;
+    private bool _phoneAccountUpdating;
     private bool _ocrRunning;
     private bool _ocrLoading;
     private bool _tagRunning;
@@ -56,6 +58,8 @@ public sealed partial class LibraryPage : Page
     private LibraryItem? _lightboxItem;
     private bool _tagEditorOpen;
     private bool _ocrEditorOpen;
+    private readonly string? _initialSection;
+    private const string CustomAccentKey = "custom";
 
     public LibraryPage()
     {
@@ -67,6 +71,21 @@ public sealed partial class LibraryPage : Page
         _tagIndexer = new TagIndexService(_store, _tagger);
         Loaded += OnLoaded;
     }
+
+    /// <summary>重建页面时沿用原来的导航分区，避免被弹回表情库。</summary>
+    public LibraryPage(string? initialSection)
+    {
+        InitializeComponent();
+        _store = ((App)Application.Current).Library;
+        _adb.SelectedPath = ((App)Application.Current).Settings.AdbPath;
+        _qqService = new QqSyncService(_adb);
+        _ocrIndexer = new OcrIndexService(_store, _ocr);
+        _tagIndexer = new TagIndexService(_store, _tagger);
+        _initialSection = initialSection;
+        Loaded += OnLoaded;
+    }
+
+    public string? CurrentSection { get; private set; }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -97,12 +116,15 @@ public sealed partial class LibraryPage : Page
         OcrEnabledSwitch.IsOn = app.Settings.OcrEnabled;
         TagEnabledSwitch.IsOn = app.Settings.TaggingEnabled;
         _themeSyncing = false;
+        UpdateAdbUi();
+        BuildAccentSwatches();
 
         RefreshAll();
-        SelectSection(_items.Count == 0 ? "import" : "library");
+        SelectSection(_initialSection ?? (_items.Count == 0 ? "import" : "library"));
         _deviceTimer.Tick += OnDeviceTimerTick;
         _deviceTimer.Start();
         _ = RefreshDeviceAsync();
+        await RefreshSourcesAsync();
     }
 
     private async void OnDeviceTimerTick(object? sender, object e)
@@ -122,6 +144,7 @@ public sealed partial class LibraryPage : Page
             {
                 adb = await _adb.DetectAsync();
                 _adbAvailable = true;
+                _detectedAdbPath = adb.Path;
                 SettingsAdbStatus.Text = "ADB 可用";
                 SettingsAdbDot.Fill = new SolidColorBrush(Microsoft.UI.Colors.LimeGreen);
                 SettingsAdbDetail.Text = $"{adb.Version}{Environment.NewLine}{adb.Path}";
@@ -171,6 +194,7 @@ public sealed partial class LibraryPage : Page
         OpenDeveloperSettingsButton.IsEnabled = _phoneDeviceReady && !busy;
         RefreshDeviceButton.IsEnabled = !busy;
         ChooseAdbButton.IsEnabled = !busy;
+        ClearAdbButton.IsEnabled = !busy;
         SettingsAdbRefreshButton.IsEnabled = !busy;
     }
 
@@ -207,6 +231,7 @@ public sealed partial class LibraryPage : Page
             PhoneImportDialog.XamlRoot = XamlRoot;
             var showTask = PhoneImportDialog.ShowAsync();
             await RefreshDeviceAsync();
+            if (_phoneDeviceReady) await RefreshPhoneAccountsAsync();
             if (await showTask == ContentDialogResult.Primary) await ReadPhoneStickersAsync();
         }
         catch (Exception error)
@@ -236,19 +261,85 @@ public sealed partial class LibraryPage : Page
 
     private async void OnChooseAdbClick(object sender, RoutedEventArgs e)
     {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".exe");
-        if (!TryInitializePicker(picker)) return;
-        var file = await picker.PickSingleFileAsync();
-        if (file == null) return;
+        SettingsAdbMessage.Text = "";
+        var path = await PickAdbFileAsync();
+        if (path == null) return;
+
         try
         {
-            await _adb.ValidateAsync(file.Path);
-            SaveAdbPath(file.Path);
+            await _adb.ValidateAsync(path);
+            SaveAdbPath(path);
             SettingsAdbMessage.Text = "已选择本地 ADB。";
+            UpdateAdbUi();
             await RefreshDeviceAsync();
         }
         catch (Exception error) { SettingsAdbMessage.Text = $"选择失败：{error.Message}"; }
+    }
+
+    private async void OnClearAdbClick(object sender, RoutedEventArgs e)
+    {
+        SettingsAdbMessage.Text = "";
+        try
+        {
+            SaveAdbPath(null);
+            SettingsAdbMessage.Text = "已清除手动选择，恢复自动检测。";
+            UpdateAdbUi();
+            await RefreshDeviceAsync();
+        }
+        catch (Exception error) { SettingsAdbMessage.Text = $"清除失败：{error.Message}"; }
+    }
+
+    /// <summary>没有手动指定过 ADB 时，「清除手动选择」无事可做，直接隐藏。</summary>
+    private void UpdateAdbUi()
+    {
+        var configured = ((App)Application.Current).Settings.AdbPath;
+        ClearAdbButton.Visibility = string.IsNullOrWhiteSpace(configured)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 文件选择框的起始目录：已手动指定的 → 已检测到的 adb 所在目录 → 常见的 platform-tools 目录。
+    /// </summary>
+    private string? SuggestAdbFolder()
+    {
+        var configured = ((App)Application.Current).Settings.AdbPath;
+        var configuredDirectory = string.IsNullOrWhiteSpace(configured) ? null : Path.GetDirectoryName(configured);
+        if (!string.IsNullOrWhiteSpace(configuredDirectory) && Directory.Exists(configuredDirectory))
+        {
+            return configuredDirectory;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_detectedAdbPath))
+        {
+            var detectedDirectory = Path.GetDirectoryName(_detectedAdbPath);
+            if (!string.IsNullOrWhiteSpace(detectedDirectory) && Directory.Exists(detectedDirectory))
+            {
+                return detectedDirectory;
+            }
+        }
+
+        return AdbService.CandidateDirectories().FirstOrDefault(Directory.Exists);
+    }
+
+    private async Task<string?> PickAdbFileAsync()
+    {
+        var window = ((App)Application.Current).MainWindow;
+        if (window == null) return null;
+
+        var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id)
+        {
+            Title = "选择 adb.exe（Android SDK Platform-Tools 目录下）",
+            CommitButtonText = "使用此文件",
+            SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.ComputerFolder,
+        };
+        picker.FileTypeChoices.Add("ADB 可执行文件", new List<string> { ".exe" });
+
+        var suggested = SuggestAdbFolder();
+        if (!string.IsNullOrWhiteSpace(suggested)) picker.SuggestedFolder = suggested;
+
+        var result = await picker.PickSingleFileAsync();
+        return result?.Path;
     }
 
     private void SaveAdbPath(string? path)
@@ -260,6 +351,323 @@ public sealed partial class LibraryPage : Page
         catch { app.Settings.AdbPath = previous; throw; }
         _adb.SelectedPath = path;
         _adb.ResetDetection();
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* 表情来源：QQ / 微信的目录与账号                                      */
+    /* ------------------------------------------------------------------ */
+
+    private List<PcQqSource> _qqSources = new();
+    private List<WeChatAccount> _wechatAccounts = new();
+    private bool _sourceUiUpdating;
+
+    private async Task RefreshSourcesAsync()
+    {
+        var settings = ((App)Application.Current).Settings;
+        var (qq, wechat) = await Task.Run(() => (
+            _pcQqService.FindSources(settings.PcQqDirectory),
+            WeChatPaths.FindAccounts(settings.WeChatDirectory)));
+
+        _qqSources = qq;
+        _wechatAccounts = wechat;
+        UpdateSourceUi();
+    }
+
+    private async Task<PcQqSource?> ResolveQqSourceAsync()
+    {
+        var settings = ((App)Application.Current).Settings;
+        _qqSources = await Task.Run(() => _pcQqService.FindSources(settings.PcQqDirectory));
+        UpdateSourceUi();
+
+        return _qqSources.FirstOrDefault((source) =>
+                   string.Equals(source.QqNumber, settings.PcQqAccount, StringComparison.OrdinalIgnoreCase))
+               ?? OrderedQqSources(_qqSources).FirstOrDefault();
+    }
+
+    private async Task<WeChatAccount?> ResolveWeChatAccountAsync()
+    {
+        var settings = ((App)Application.Current).Settings;
+        _wechatAccounts = await Task.Run(() => WeChatPaths.FindAccounts(settings.WeChatDirectory));
+        UpdateSourceUi();
+
+        return _wechatAccounts.FirstOrDefault((account) =>
+                   string.Equals(account.Id, settings.WeChatAccount, StringComparison.OrdinalIgnoreCase))
+               ?? _wechatAccounts.OrderByDescending(WeChatLastWriteUtc).FirstOrDefault();
+    }
+
+    private void UpdateSourceUi()
+    {
+        var settings = ((App)Application.Current).Settings;
+        _sourceUiUpdating = true;
+        try
+        {
+            // 没有手动目录时「清除手动目录」无事可做，直接隐藏，避免和「重新扫描」混淆
+            QqResetButton.Visibility = string.IsNullOrWhiteSpace(settings.PcQqDirectory)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            WechatResetButton.Visibility = string.IsNullOrWhiteSpace(settings.WeChatDirectory)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+
+            var qqOptions = OrderedQqSources(_qqSources)
+                .Select((source) => new AccountOption(
+                    source.QqNumber,
+                    $"{source.QqNumber}（收藏 {source.FavoriteFileCount} 张）",
+                    source.UserDirectory))
+                .ToList();
+            QqAccountBox.ItemsSource = qqOptions;
+            QqAccountBox.SelectedItem =
+                qqOptions.FirstOrDefault((option) =>
+                    string.Equals(option.Id, settings.PcQqAccount, StringComparison.OrdinalIgnoreCase))
+                ?? qqOptions.FirstOrDefault();
+
+            SetSourceStatus(
+                QqSourceDot,
+                QqSourceStatus,
+                qqOptions.Count,
+                QqAccountBox.SelectedItem as AccountOption,
+                QqSourcePath,
+                settings.PcQqDirectory,
+                "QQ 表情目录");
+            PcQqAccountHint.Text = QqAccountBox.SelectedItem is AccountOption qq
+                ? $"电脑 QQ 账号：{qq.Id}"
+                : "电脑 QQ 账号：未找到，请在设置里指定目录";
+
+            var wechatOptions = _wechatAccounts
+                .OrderByDescending(WeChatLastWriteUtc)
+                .Select((account) => new AccountOption(
+                    account.Id,
+                    $"{account.Id}（{ModifiedText(account.DbPath)}）",
+                    account.Directory))
+                .ToList();
+            WechatAccountBox.ItemsSource = wechatOptions;
+            WechatAccountBox.SelectedItem =
+                wechatOptions.FirstOrDefault((option) =>
+                    string.Equals(option.Id, settings.WeChatAccount, StringComparison.OrdinalIgnoreCase))
+                ?? wechatOptions.FirstOrDefault();
+
+            SetSourceStatus(
+                WechatSourceDot,
+                WechatSourceStatus,
+                wechatOptions.Count,
+                WechatAccountBox.SelectedItem as AccountOption,
+                WechatSourcePath,
+                settings.WeChatDirectory,
+                "微信数据目录");
+            WechatAccountHint.Text = WechatAccountBox.SelectedItem is AccountOption wechat
+                ? $"微信账号：{wechat.Id}"
+                : "微信账号：未找到，请在设置里指定目录";
+        }
+        finally
+        {
+            _sourceUiUpdating = false;
+        }
+    }
+
+    private static void SetSourceStatus(
+        Microsoft.UI.Xaml.Shapes.Ellipse dot,
+        TextBlock status,
+        int count,
+        AccountOption? selected,
+        TextBlock path,
+        string? configured,
+        string label)
+    {
+        dot.Fill = new SolidColorBrush(count > 0 ? Microsoft.UI.Colors.LimeGreen : Microsoft.UI.Colors.Tomato);
+        status.Text = count > 0 ? $"已找到 {count} 个账号" : "未找到账号";
+
+        if (selected != null)
+        {
+            path.Text = $"{(string.IsNullOrWhiteSpace(configured) ? "自动扫描" : "手动指定")}：{selected.Directory}";
+        }
+        else if (!string.IsNullOrWhiteSpace(configured))
+        {
+            path.Text = $"手动指定的目录里没有找到{label}：{configured}";
+        }
+        else
+        {
+            path.Text = $"自动扫描未找到{label}，请点击「手动选择目录…」。";
+        }
+    }
+
+    /// <summary>电脑 QQ 账号排序：收藏多的排前面，数量相同时取最近活跃的。</summary>
+    private static IEnumerable<PcQqSource> OrderedQqSources(IEnumerable<PcQqSource> sources) =>
+        sources
+            .OrderByDescending((source) => source.FavoriteFileCount)
+            .ThenByDescending((source) => source.ModifiedAt);
+
+    private static DateTime WeChatLastWriteUtc(WeChatAccount account)
+    {
+        try
+        {
+            return File.GetLastWriteTimeUtc(account.DbPath);
+        }
+        catch
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    private static string ModifiedText(string path)
+    {
+        try
+        {
+            return $"{File.GetLastWriteTime(path):yyyy-MM-dd HH:mm} 更新";
+        }
+        catch
+        {
+            return "时间未知";
+        }
+    }
+
+    private async void OnQqRescanClick(object sender, RoutedEventArgs e) => await RefreshSourcesAsync();
+
+    private async void OnWechatRescanClick(object sender, RoutedEventArgs e) => await RefreshSourcesAsync();
+
+    private async void OnQqChooseDirectoryClick(object sender, RoutedEventArgs e)
+    {
+        var folder = await PickFolderAsync(
+            "选择电脑 QQ 数据目录：QQ 号文件夹，或它的上级目录",
+            SuggestSourceDirectory(true));
+        if (folder != null) await SaveSourceDirectoryAsync(true, folder);
+    }
+
+    private async void OnWechatChooseDirectoryClick(object sender, RoutedEventArgs e)
+    {
+        var folder = await PickFolderAsync(
+            "选择微信数据目录：账号文件夹、xwechat_files，或它的上级目录",
+            SuggestSourceDirectory(false));
+        if (folder != null) await SaveSourceDirectoryAsync(false, folder);
+    }
+
+    private async void OnQqResetDirectoryClick(object sender, RoutedEventArgs e) =>
+        await SaveSourceDirectoryAsync(true, null);
+
+    private async void OnWechatResetDirectoryClick(object sender, RoutedEventArgs e) =>
+        await SaveSourceDirectoryAsync(false, null);
+
+    private void OnQqAccountChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_sourceUiUpdating) return;
+        if (QqAccountBox.SelectedItem is AccountOption option) SaveAccountChoice(true, option.Id);
+    }
+
+    private void OnWechatAccountChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_sourceUiUpdating) return;
+        if (WechatAccountBox.SelectedItem is AccountOption option) SaveAccountChoice(false, option.Id);
+    }
+
+    private void SaveAccountChoice(bool isQq, string id)
+    {
+        var app = (App)Application.Current;
+        if (isQq) app.Settings.PcQqAccount = id;
+        else app.Settings.WeChatAccount = id;
+
+        try
+        {
+            app.Settings.Save(app.DataDirectory);
+        }
+        catch (Exception error)
+        {
+            ShowNotice($"保存账号选择失败：{error.Message}", InfoBarSeverity.Error);
+        }
+
+        UpdateSourceUi();
+    }
+
+    /// <summary>保存手动指定的目录；换目录后原账号选择作废，重新扫描后默认取最近活跃的账号。</summary>
+    private async Task SaveSourceDirectoryAsync(bool isQq, string? directory)
+    {
+        var app = (App)Application.Current;
+        var previousDirectory = isQq ? app.Settings.PcQqDirectory : app.Settings.WeChatDirectory;
+        var previousAccount = isQq ? app.Settings.PcQqAccount : app.Settings.WeChatAccount;
+
+        if (isQq)
+        {
+            app.Settings.PcQqDirectory = directory;
+            app.Settings.PcQqAccount = null;
+        }
+        else
+        {
+            app.Settings.WeChatDirectory = directory;
+            app.Settings.WeChatAccount = null;
+        }
+
+        try
+        {
+            app.Settings.Save(app.DataDirectory);
+        }
+        catch (Exception error)
+        {
+            if (isQq)
+            {
+                app.Settings.PcQqDirectory = previousDirectory;
+                app.Settings.PcQqAccount = previousAccount;
+            }
+            else
+            {
+                app.Settings.WeChatDirectory = previousDirectory;
+                app.Settings.WeChatAccount = previousAccount;
+            }
+
+            ShowNotice($"保存路径失败：{error.Message}", InfoBarSeverity.Error);
+            return;
+        }
+
+        await RefreshSourcesAsync();
+
+        if (directory != null && (isQq ? _qqSources.Count : _wechatAccounts.Count) == 0)
+        {
+            ShowNotice(
+                $"在「{directory}」里没有找到{(isQq ? "QQ 表情数据" : "微信数据")}。" +
+                $"请确认选的是{(isQq ? "QQ 号文件夹或它的上级目录" : "账号文件夹、xwechat_files 或它的上级目录")}。",
+                InfoBarSeverity.Warning);
+        }
+        else if (directory == null)
+        {
+            ShowNotice("已清除手动目录，恢复自动扫描。", InfoBarSeverity.Informational);
+        }
+    }
+
+    /// <summary>
+    /// 目录选择框的起始位置：优先已手动指定的目录，否则定位到扫描到的账号所在那一层，
+    /// 这样打开就能直接看到全部账号，不必从「此电脑」一层层翻。
+    /// </summary>
+    private string? SuggestSourceDirectory(bool isQq)
+    {
+        var settings = ((App)Application.Current).Settings;
+        var configured = isQq ? settings.PcQqDirectory : settings.WeChatDirectory;
+        if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(configured)) return configured;
+
+        var accountDirectory = isQq
+            ? _qqSources.FirstOrDefault()?.UserDirectory
+            : _wechatAccounts.FirstOrDefault()?.Directory;
+        if (string.IsNullOrWhiteSpace(accountDirectory)) return null;
+
+        return Directory.GetParent(accountDirectory)?.FullName ?? accountDirectory;
+    }
+
+    private async Task<string?> PickFolderAsync(string title, string? suggestedFolder)
+    {
+        var window = ((App)Application.Current).MainWindow;
+        if (window == null) return null;
+
+        var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id)
+        {
+            Title = title,
+            CommitButtonText = "使用此目录",
+            SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.ComputerFolder,
+        };
+
+        // SuggestedFolder 不会被"上次选中的目录"覆盖，每次打开都按我们的建议定位
+        if (!string.IsNullOrWhiteSpace(suggestedFolder) && Directory.Exists(suggestedFolder))
+        {
+            picker.SuggestedFolder = suggestedFolder;
+        }
+
+        var result = await picker.PickSingleFolderAsync();
+        return result?.Path;
     }
 
     private async void OnOpenDeveloperSettingsClick(object sender, RoutedEventArgs e)
@@ -282,9 +690,10 @@ public sealed partial class LibraryPage : Page
 
     private async Task ReadPhoneStickersAsync()
     {
+        var suffix = SelectedPhoneAccountSuffix();
         await RunImportAsync("手机 QQ", async (cache, progress) =>
         {
-            var result = await _qqService.SyncAsync(cache, progress);
+            var result = await _qqService.SyncAsync(cache, progress, CancellationToken.None, suffix);
             _phoneDeviceReady = true;
             SetDeviceChip($"{result.DeviceModel ?? result.DeviceSerial ?? "Android"} 已连接",
                 Microsoft.UI.Colors.LimeGreen, result.DeviceSerial);
@@ -292,11 +701,90 @@ public sealed partial class LibraryPage : Page
         }, groupItems: true);
     }
 
+    /// <summary>读取手机上的 QQ 账号列表，填充弹窗里的账号下拉框。</summary>
+    private async Task RefreshPhoneAccountsAsync()
+    {
+        PhoneAccountBox.IsEnabled = false;
+        PhoneAccountHint.Text = "正在读取手机 QQ 账号…";
+        try
+        {
+            var selection = await _adb.RequireDeviceAsync();
+            var accounts = await _qqService.DiscoverAccountsAsync(selection.Device.Serial);
+            var total = accounts.Sum((account) => account.FavoriteCount);
+
+            var options = new List<PhoneAccountOption>
+            {
+                new("", $"全部账号（收藏 {total} 张）", total),
+            };
+            options.AddRange(accounts.Select((account) => new PhoneAccountOption(
+                account.Uin,
+                $"{account.Uin}（收藏 {account.FavoriteCount} 张）",
+                account.FavoriteCount)));
+
+            var settings = ((App)Application.Current).Settings;
+            _phoneAccountUpdating = true;
+            try
+            {
+                PhoneAccountBox.ItemsSource = options;
+                PhoneAccountBox.SelectedItem =
+                    options.FirstOrDefault((option) =>
+                        string.Equals(option.Uin, settings.PhoneQqAccount, StringComparison.Ordinal))
+                    ?? options[0];
+            }
+            finally
+            {
+                _phoneAccountUpdating = false;
+            }
+
+            PhoneAccountBox.IsEnabled = true;
+            PhoneAccountHint.Text = accounts.Count switch
+            {
+                0 => "没有读到手机 QQ 账号，导入时将读取全部收藏。",
+                1 => "手机上只有 1 个 QQ 账号的收藏。表情包缓存为应用共用数据，不区分账号。",
+                _ => $"检测到 {accounts.Count} 个 QQ 账号。收藏按账号区分；表情包缓存是应用共用数据，不区分账号。",
+            };
+        }
+        catch (Exception error)
+        {
+            PhoneAccountHint.Text = $"读取账号失败：{error.Message}。导入时将读取全部收藏。";
+        }
+    }
+
+    private void OnPhoneAccountChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_phoneAccountUpdating) return;
+        if (PhoneAccountBox.SelectedItem is not PhoneAccountOption option) return;
+
+        var app = (App)Application.Current;
+        app.Settings.PhoneQqAccount = string.IsNullOrEmpty(option.Uin) ? null : option.Uin;
+        try { app.Settings.Save(app.DataDirectory); }
+        catch (Exception error)
+        {
+            ShowNotice($"保存账号选择失败：{error.Message}", InfoBarSeverity.Error);
+        }
+    }
+
+    /// <summary>选中的账号对应的收藏文件名前缀；选「全部账号」时返回 null。</summary>
+    private string? SelectedPhoneAccountSuffix()
+    {
+        if (PhoneAccountBox.SelectedItem is not PhoneAccountOption option) return null;
+        if (string.IsNullOrEmpty(option.Uin)) return null;
+        return option.Uin.Length >= 6 ? option.Uin[^6..] : option.Uin;
+    }
+
     private async void OnWechatClick(object sender, RoutedEventArgs e)
     {
         await RunImportAsync("微信", async (cache, progress) =>
         {
-            var result = await _wechatService.ImportAsync(cache, progress);
+            var account = await ResolveWeChatAccountAsync();
+            if (account == null)
+            {
+                throw new InvalidOperationException(
+                    "未找到微信 4.x 数据目录，请确认已在此电脑登录微信；" +
+                    "若数据目录不在默认位置，请在「设置 → 表情来源」里手动指定。");
+            }
+
+            var result = await _wechatService.ImportAsync(cache, progress, CancellationToken.None, account);
             return (result.Duplicates, result.Skipped, result.Warnings);
         }, groupItems: true);
     }
@@ -305,7 +793,15 @@ public sealed partial class LibraryPage : Page
     {
         await RunImportAsync("电脑 QQ", async (cache, progress) =>
         {
-            var result = await _pcQqService.ImportAsync(cache, progress);
+            var source = await ResolveQqSourceAsync();
+            if (source == null)
+            {
+                throw new InvalidOperationException(
+                    "未找到电脑 QQ 的收藏表情目录。请先登录 QQNT 并收藏表情；" +
+                    "若数据目录不在默认位置，请在「设置 → 表情来源」里手动指定。");
+            }
+
+            var result = await _pcQqService.ImportAsync(cache, progress, CancellationToken.None, source);
             return (result.Duplicates, result.Skipped, result.Warnings);
         });
     }
@@ -1317,13 +1813,18 @@ public sealed partial class LibraryPage : Page
 
     private void ShowSection(string tag)
     {
+        CurrentSection = tag;
         ImportView.Visibility = tag == "import" ? Visibility.Visible : Visibility.Collapsed;
         LibraryView.Visibility = tag == "library" ? Visibility.Visible : Visibility.Collapsed;
         OnlineView.Visibility = tag == "online" ? Visibility.Visible : Visibility.Collapsed;
         var enteringSettings = tag == "settings" && SettingsView.Visibility != Visibility.Visible;
         SettingsView.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
         AboutView.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
-        if (enteringSettings && _loaded) _ = CheckEnabledModelsAsync();
+        if (enteringSettings && _loaded)
+        {
+            _ = CheckEnabledModelsAsync();
+            _ = RefreshSourcesAsync();
+        }
     }
 
     private async void OnExportAllClick(object sender, RoutedEventArgs e)
@@ -2026,6 +2527,129 @@ public sealed partial class LibraryPage : Page
         }
     }
 
+    /* ------------------------------------------------------------------ */
+    /* 主题色                                                               */
+    /* ------------------------------------------------------------------ */
+
+    private void BuildAccentSwatches()
+    {
+        AccentPanel.Children.Clear();
+        foreach (var preset in AccentPalette.Presets)
+        {
+            AccentPanel.Children.Add(CreateAccentItem(preset.Hex, preset.Name, preset.Hex));
+        }
+
+        UpdateAccentSelection();
+    }
+
+    private Button CreateAccentItem(string key, string name, string hex)
+    {
+        var transparent = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        var ring = new Border
+        {
+            Height = 32,
+            CornerRadius = new CornerRadius(16),
+            BorderThickness = new Thickness(2),
+            BorderBrush = transparent,
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        if (AccentPalette.TryParse(hex, out var color))
+        {
+            ring.Child = new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(color),
+            };
+        }
+
+        var button = new Button
+        {
+            Content = ring,
+            Tag = key,
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            Background = transparent,
+            BorderThickness = new Thickness(0),
+        };
+        ToolTipService.SetToolTip(button, name);
+        button.Click += OnAccentItemClick;
+        return button;
+    }
+
+    private void UpdateAccentSelection()
+    {
+        var settings = ((App)Application.Current).Settings;
+        var isColor = AccentPalette.TryParse(settings.AccentColor, out var parsed);
+        var isPreset = isColor && AccentPalette.Presets.Any((preset) =>
+            string.Equals(preset.Hex, settings.AccentColor, StringComparison.OrdinalIgnoreCase));
+        var current = !isColor ? AccentPalette.System : isPreset ? settings.AccentColor : CustomAccentKey;
+
+        var transparent = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        var highlight = Application.Current.Resources["TextFillColorPrimaryBrush"] as Brush ?? transparent;
+
+        AccentSystemRing.BorderBrush = current == AccentPalette.System ? highlight : transparent;
+        AccentCustomRing.BorderBrush = current == CustomAccentKey ? highlight : transparent;
+        AccentCustomDot.Fill = new SolidColorBrush(isColor && !isPreset
+            ? parsed
+            : Windows.UI.Color.FromArgb(255, 160, 160, 160));
+
+        foreach (var button in AccentPanel.Children.OfType<Button>())
+        {
+            if (button.Content is not Border ring) continue;
+            ring.BorderBrush = string.Equals(button.Tag as string, current, StringComparison.OrdinalIgnoreCase)
+                ? highlight
+                : transparent;
+        }
+    }
+
+    private void OnAccentSystemClick(object sender, RoutedEventArgs e) =>
+        ApplyAccentChoice(AccentPalette.System);
+
+    private async void OnAccentCustomClick(object sender, RoutedEventArgs e) => await ShowAccentPickerAsync();
+
+    private void OnAccentItemClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string key }) return;
+        ApplyAccentChoice(key);
+    }
+
+    private async Task ShowAccentPickerAsync()
+    {
+        var settings = ((App)Application.Current).Settings;
+        AccentColorPicker.Color = AccentPalette.TryParse(settings.AccentColor, out var current)
+            ? current
+            : Windows.UI.Color.FromArgb(255, 0, 120, 212);
+
+        AccentDialog.XamlRoot = XamlRoot;
+        if (await AccentDialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var color = AccentColorPicker.Color;
+        ApplyAccentChoice($"#{color.R:X2}{color.G:X2}{color.B:X2}");
+    }
+
+    private void ApplyAccentChoice(string key)
+    {
+        var app = (App)Application.Current;
+        if (string.Equals(app.Settings.AccentColor, key, StringComparison.OrdinalIgnoreCase)) return;
+
+        app.Settings.AccentColor = key;
+        try
+        {
+            app.Settings.Save(app.DataDirectory);
+        }
+        catch (Exception error)
+        {
+            ShowNotice($"保存设置失败：{error.Message}", InfoBarSeverity.Error, true);
+        }
+
+        // 页面会被重建，当前实例即将失效，不需要再刷新色板选中态
+        app.ApplyAccentLive();
+    }
+
     private void OnThemeSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_themeSyncing) return;
@@ -2392,4 +3016,8 @@ public sealed partial class LibraryPage : Page
     }
 
     private sealed record TagOption(string Tag, string Display);
+
+    private sealed record AccountOption(string Id, string Display, string Directory);
+
+    private sealed record PhoneAccountOption(string Uin, string Display, int Favorites);
 }

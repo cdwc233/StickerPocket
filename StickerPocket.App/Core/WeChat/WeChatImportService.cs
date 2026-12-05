@@ -38,20 +38,27 @@ public sealed partial class WeChatImportService
     public async Task<WeChatImportResult> ImportAsync(
         LibraryStore library,
         IProgress<SyncProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        WeChatAccount? account = null)
     {
         var reporter = progress ?? new Progress<SyncProgress>();
         var startedAt = Stopwatch.StartNew();
         var warnings = new List<string>();
 
         reporter.Report(new SyncProgress("wechat-scan", "正在查找微信数据…"));
-        var accounts = WeChatPaths.FindAccounts();
-        if (accounts.Count == 0)
+        if (account == null)
         {
-            throw new InvalidOperationException("未找到微信 4.x 数据目录，请确认已在此电脑登录微信");
+            var accounts = WeChatPaths.FindAccounts();
+            if (accounts.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    "未找到微信 4.x 数据目录，请确认已在此电脑登录微信；" +
+                    "若微信数据目录不在默认位置，请在「设置 → 表情来源」里手动指定。");
+            }
+
+            account = accounts[0];
         }
 
-        var account = accounts[0];
         reporter.Report(new SyncProgress("wechat-scan", "正在确定微信账号…"));
         var resolved = WeChatAccountResolver.Resolve(account);
         var key = resolved.ContainerKey;
