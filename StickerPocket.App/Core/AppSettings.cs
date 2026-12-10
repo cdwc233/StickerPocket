@@ -38,6 +38,9 @@ public sealed class AppSettings
     /// <summary>导入手机 QQ 时使用的 QQ 号；为空表示读取全部账号的收藏。</summary>
     public string? PhoneQqAccount { get; set; }
 
+    /// <summary>MemeCub 账号的 API key（mb_ 开头）。为空时走匿名配额（每 IP 每天 20 次）。</summary>
+    public string? MemecubApiKey { get; set; }
+
     public static AppSettings Load(string dataDirectory)
     {
         var path = Path.Combine(dataDirectory, "settings.json");

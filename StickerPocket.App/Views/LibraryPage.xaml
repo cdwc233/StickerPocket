@@ -739,7 +739,32 @@
                             </Grid.RowDefinitions>
                             <StackPanel Spacing="6">
                                 <TextBlock Text="在线搜索" FontSize="24" FontWeight="SemiBold" />
-                                <TextBlock Text="来源：MemeCub · 搜索词和图片请求将发送至该网站，匿名搜索次数有限。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="来源：" />
+                                        <HyperlinkButton
+                                            Padding="0"
+                                            Click="OnOpenMemecubClick"
+                                            Content="MemeCub"
+                                            ToolTipService.ToolTip="在浏览器中打开 memecub.com" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="· 搜索词和图片请求将发送至该网站，匿名每天 20 次。"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button
+                                        x:Name="MemecubLoginButton"
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Click="OnMemecubLoginClick"
+                                        Content="登录" />
+                                </Grid>
                             </StackPanel>
                             <AutoSuggestBox x:Name="OnlineSearchBox" Grid.Row="1" Margin="0,18,0,0" PlaceholderText="搜索在线表情" QueryIcon="Find" QuerySubmitted="OnOnlineSearchSubmitted" />
                             <TextBlock x:Name="OnlineStatusText" Grid.Row="2" Margin="0,12,0,8" Text="输入关键词开始搜索。" TextWrapping="Wrap" />
@@ -1309,27 +1334,49 @@
                             VerticalScrollBarVisibility="Auto">
                                 <Grid Margin="28,20,28,24">
                                     <StackPanel Spacing="18">
-                                        <StackPanel Orientation="Horizontal" Spacing="16">
-                                            <Image
-                                                Width="64"
-                                                Height="64">
-                                                <Image.Source>
-                                                    <SvgImageSource UriSource="ms-appx:///Assets/appicon.svg" />
-                                                </Image.Source>
-                                            </Image>
-                                            <StackPanel VerticalAlignment="Center" Spacing="4">
-                                                <TextBlock FontSize="26" FontWeight="SemiBold" Text="表情口袋 · StickerPocket" />
-                                                <TextBlock
-                                                    FontSize="13"
-                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                    Text="把散落在各个客户端里的表情，收进一个自己能掌控的库" />
-                                                <TextBlock
-                                                    x:Name="AboutVersionText"
-                                                    FontSize="12"
-                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                    Text="版本 1.0.0" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" Spacing="16">
+                                                <Image
+                                                    Width="64"
+                                                    Height="64">
+                                                    <Image.Source>
+                                                        <SvgImageSource UriSource="ms-appx:///Assets/appicon.svg" />
+                                                    </Image.Source>
+                                                </Image>
+                                                <StackPanel VerticalAlignment="Center" Spacing="4">
+                                                    <TextBlock FontSize="26" FontWeight="SemiBold" Text="表情口袋 · StickerPocket" />
+                                                    <TextBlock
+                                                        FontSize="13"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="把散落在各个客户端里的表情，收进一个自己能掌控的库" />
+                                                    <TextBlock
+                                                        x:Name="AboutVersionText"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        Text="版本 1.2.0" />
+                                                </StackPanel>
                                             </StackPanel>
-                                        </StackPanel>
+                                            <StackPanel
+                                                Grid.Column="1"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Top"
+                                                Spacing="8">
+                                                <Button Click="OnAboutStarClick" ToolTipService.ToolTip="在浏览器中打开项目主页">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <FontIcon FontSize="14" Foreground="#F59E0B" Glyph="&#xE734;" />
+                                                        <TextBlock Text="给作者一个 Star！" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button
+                                                    x:Name="CheckUpdateButton"
+                                                    Click="OnCheckUpdateClick"
+                                                    Content="检查更新" />
+                                            </StackPanel>
+                                        </Grid>
 
                                         <Border
                                             Padding="20"

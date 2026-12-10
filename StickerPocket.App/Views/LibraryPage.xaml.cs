@@ -126,6 +126,13 @@ public sealed partial class LibraryPage : Page
         TagEnabledSwitch.IsOn = app.Settings.TaggingEnabled;
         _themeSyncing = false;
         UpdateAdbUi();
+        _memecub.ApiKey = app.Settings.MemecubApiKey;
+        UpdateMemecubUi();
+        if (!string.IsNullOrWhiteSpace(app.Settings.MemecubApiKey))
+        {
+            // 后台拉一次额度，别拖慢启动。
+            _ = RefreshMemecubQuotaAsync();
+        }
         BuildAccentSwatches();
 
         RefreshAll();
@@ -2308,6 +2315,8 @@ public sealed partial class LibraryPage : Page
             OnlineStatusText.Text = _onlineItems.Count == 0
                 ? "没有找到结果，请尝试其他关键词。"
                 : $"找到 {_onlineTotal} 个结果，已显示 {_onlineItems.Count} 个。加载更多会消耗一次搜索额度。";
+            // 搜索响应里带了剩余额度，顺手把按钮上的数字刷新一下。
+            UpdateMemecubUi();
         }
         catch (Exception error)
         {
@@ -3054,6 +3063,352 @@ public sealed partial class LibraryPage : Page
     private void OnClearCacheClick(object sender, RoutedEventArgs e)
     {
         _ = ClearCacheAsync();
+    }
+
+    private async void OnAboutStarClick(object sender, RoutedEventArgs e)
+    {
+        await OpenInBrowserAsync(UpdateService.RepositoryUrl);
+    }
+
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button) return;
+
+        var original = button.Content;
+        button.IsEnabled = false;
+        button.Content = "检查中…";
+        try
+        {
+            var latest = await UpdateService.GetLatestAsync(CancellationToken.None);
+            var current = UpdateService.CurrentVersion;
+            if (latest == null)
+            {
+                ShowNotice("没有取到发布信息：仓库可能还没发布正式版本，或网络不通。",
+                    InfoBarSeverity.Informational, true);
+                return;
+            }
+
+            if (latest.Version <= current)
+            {
+                await new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    Title = "已是最新版本",
+                    Content = new TextBlock
+                    {
+                        Text = $"当前版本 {current.ToString(3)}，已经是最新的了。",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    CloseButtonText = "知道了",
+                }.ShowAsync();
+                return;
+            }
+
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(new TextBlock
+            {
+                Text = $"当前版本 {current.ToString(3)}，最新版本 {latest.Version.ToString(3)}。",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (!string.IsNullOrWhiteSpace(latest.Notes))
+            {
+                var notes = latest.Notes.Trim();
+                body.Children.Add(new ScrollViewer
+                {
+                    MaxHeight = 240,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new TextBlock
+                    {
+                        Text = notes.Length > 1200 ? notes[..1200] + "…" : notes,
+                        FontSize = 12.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    },
+                });
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = $"发现新版本 {latest.Version.ToString(3)}",
+                Content = body,
+                PrimaryButtonText = "前往下载",
+                CloseButtonText = "以后再说",
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                await OpenInBrowserAsync(latest.PageUrl);
+            }
+        }
+        catch (Exception error)
+        {
+            ShowNotice($"检查更新失败：{error.Message}", InfoBarSeverity.Warning, true);
+        }
+        finally
+        {
+            button.Content = original;
+            button.IsEnabled = true;
+        }
+    }
+
+    private static async Task OpenInBrowserAsync(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+        await Windows.System.Launcher.LaunchUriAsync(uri);
+    }
+
+    private void OnOpenMemecubClick(object sender, RoutedEventArgs e)
+    {
+        _ = OpenInBrowserAsync("https://memecub.com");
+    }
+
+    private async void OnMemecubLoginClick(object sender, RoutedEventArgs e)
+    {
+        var app = (App)Application.Current;
+        if (string.IsNullOrWhiteSpace(app.Settings.MemecubApiKey))
+        {
+            await ShowMemecubLoginAsync();
+            return;
+        }
+
+        MemecubLoginButton.IsEnabled = false;
+        try
+        {
+            var body = new StackPanel { Spacing = 16 };
+            var loading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            loading.Children.Add(new ProgressRing { IsActive = true, Width = 20, Height = 20 });
+            loading.Children.Add(new TextBlock
+            {
+                Text = "正在读取账号信息…",
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            body.Children.Add(loading);
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "MemeCub 账号",
+                Content = body,
+                PrimaryButtonText = "退出登录",
+                CloseButtonText = "关闭",
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            // 关键：先让弹窗显示出来，数据回来再填内容。
+            // 之前是先 await 网络再 ShowAsync，点击后要空等一个完整往返（1~3 秒）才有反应。
+            var closeTask = dialog.ShowAsync();
+            try
+            {
+                var info = await _memecub.GetAccountAsync(CancellationToken.None);
+                body.Children.Clear();
+                if (info == null)
+                {
+                    body.Children.Add(new TextBlock
+                    {
+                        Text = "没能读到账号信息：API Key 可能已失效，或网络不通。",
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                }
+                else
+                {
+                    FillAccountBody(body, info);
+                }
+            }
+            catch (Exception error)
+            {
+                body.Children.Clear();
+                body.Children.Add(new TextBlock
+                {
+                    Text = $"读取失败：{error.Message}",
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+
+            if (await closeTask != ContentDialogResult.Primary) return;
+
+            app.Settings.MemecubApiKey = null;
+            app.Settings.Save(_store.DataDirectory);
+            _memecub.SignOut();
+            UpdateMemecubUi();
+            ShowNotice("已退出 MemeCub 账号，搜索回到匿名配额", InfoBarSeverity.Informational, true);
+        }
+        finally
+        {
+            MemecubLoginButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>把账号信息填进弹窗内容区：昵称、邮箱、额度、套餐。</summary>
+    private static void FillAccountBody(StackPanel body, MemecubAccountInfo info)
+    {
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+
+        var identity = new StackPanel { Spacing = 2 };
+        if (info.Name.Length > 0)
+        {
+            identity.Children.Add(new TextBlock
+            {
+                Text = info.Name,
+                FontSize = 20,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        if (info.Email.Length > 0)
+        {
+            identity.Children.Add(new TextBlock
+            {
+                Text = info.Email,
+                FontSize = 12.5,
+                Foreground = secondary,
+                IsTextSelectionEnabled = true,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        if (identity.Children.Count > 0)
+        {
+            body.Children.Add(identity);
+        }
+
+        // 额度在左、套餐在右，同一行底部对齐。
+        if (info.Credits is int remaining || info.Plan.Length > 0)
+        {
+            var summary = new Grid { ColumnSpacing = 24 };
+            summary.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            summary.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            if (info.Credits is int credits)
+            {
+                var quota = new StackPanel { Spacing = 2 };
+                quota.Children.Add(new TextBlock
+                {
+                    Text = credits.ToString(),
+                    FontSize = 32,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                });
+                quota.Children.Add(new TextBlock
+                {
+                    Text = "本月剩余搜索额度",
+                    FontSize = 12,
+                    Foreground = secondary,
+                });
+                summary.Children.Add(quota);
+            }
+
+            if (info.Plan.Length > 0)
+            {
+                // 和左侧额度同一套结构：大字在上、小标签在下。
+                var plan = new StackPanel
+                {
+                    Spacing = 2,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                };
+                plan.Children.Add(new TextBlock
+                {
+                    Text = info.Plan,
+                    FontSize = 32,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                });
+                plan.Children.Add(new TextBlock
+                {
+                    Text = "套餐",
+                    FontSize = 12,
+                    Foreground = secondary,
+                });
+                Grid.SetColumn(plan, 1);
+                summary.Children.Add(plan);
+            }
+
+            body.Children.Add(summary);
+        }
+    }
+
+    private async Task ShowMemecubLoginAsync()
+    {
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(new TextBlock
+        {
+            Text = "在 memecub.com 登录后，到开发者页面复制以 mb_ 开头的 API Key 粘贴到这里。"
+                 + "带上账号后搜索按每月 1000 次额度计算，匿名只有每天 20 次。",
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var openButton = new Button { Content = "打开 memecub.com 登录页" };
+        openButton.Click += async (_, _) => await OpenInBrowserAsync("https://memecub.com/login");
+        body.Children.Add(openButton);
+
+        var input = new TextBox
+        {
+            Header = "API Key",
+            PlaceholderText = "mb_...",
+        };
+        body.Children.Add(input);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "登录 MemeCub",
+            Content = body,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
+        };
+        input.TextChanged += (_, _) =>
+        {
+            dialog.IsPrimaryButtonEnabled = input.Text.Trim().Length >= 8;
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var key = input.Text.Trim();
+        if (key.Length == 0) return;
+
+        // 先用这个 key 探一次账号接口：无效就别存下来，顺便把额度带回来显示。
+        var previous = _memecub.ApiKey;
+        _memecub.ApiKey = key;
+        var valid = await _memecub.ValidateKeyAsync(CancellationToken.None);
+        if (valid == false)
+        {
+            _memecub.ApiKey = previous;
+            ShowNotice("这个 API Key 无效，请回 memecub.com 重新复制一个", InfoBarSeverity.Error, true);
+            return;
+        }
+
+        var app = (App)Application.Current;
+        app.Settings.MemecubApiKey = key;
+        app.Settings.Save(_store.DataDirectory);
+        UpdateMemecubUi();
+        ShowNotice(
+            valid == null
+                ? "已保存 MemeCub API Key，但暂时没能校验额度"
+                : "已登录 MemeCub，之后的搜索会带上账号额度",
+            InfoBarSeverity.Success, true);
+    }
+
+    private async Task RefreshMemecubQuotaAsync()
+    {
+        await _memecub.ValidateKeyAsync(CancellationToken.None);
+        UpdateMemecubUi();
+    }
+
+    private void UpdateMemecubUi()
+    {
+        var key = ((App)Application.Current).Settings.MemecubApiKey;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            MemecubLoginButton.Content = "登录";
+            ToolTipService.SetToolTip(MemecubLoginButton, "登录 MemeCub 账号，把每天 20 次提升到每月 1000 次");
+            return;
+        }
+
+        var quota = _memecub.RemainingQuota;
+        MemecubLoginButton.Content = "已登录";
+        ToolTipService.SetToolTip(MemecubLoginButton,
+            quota is int value ? $"点击查看账号信息（本月剩余 {value} 次）" : "点击查看账号信息与剩余额度");
     }
 
     private async Task ClearCacheAsync()
