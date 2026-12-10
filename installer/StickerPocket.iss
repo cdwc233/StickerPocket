@@ -5,7 +5,7 @@
 ; 产物：dist\StickerPocketSetup-<版本>.exe
 
 #define MyAppDisplayName "表情口袋 · StickerPocket"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppExeName "StickerPocket.App.exe"
 
 [Setup]
