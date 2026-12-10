@@ -802,14 +802,7 @@
                                             BorderThickness="1"
                                             CornerRadius="16">
                                             <StackPanel Spacing="14">
-                                                <StackPanel Spacing="4">
-                                                    <TextBlock FontSize="15" FontWeight="SemiBold" Text="表情来源" />
-                                                    <TextBlock
-                                                        FontSize="12.5"
-                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        Text="自动扫描本机 QQ、微信、Telegram 的数据目录。若你改过安装位置或数据目录位置，可在这里手动指定；登录过多个账号时，在下拉框里选择要导入的账号。"
-                                                        TextWrapping="Wrap" />
-                                                </StackPanel>
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="表情来源" />
 
                                                 <Border
                                                     Padding="14"
@@ -1082,7 +1075,22 @@
                                                     </Border>
                                                 </Grid>
 
-                                                <ToggleSwitch x:Name="OcrEnabledSwitch" Header="导入时自动识别文字" Toggled="OnModelSwitchToggled" />
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock
+                                                        VerticalAlignment="Center"
+                                                        FontSize="14"
+                                                        Text="导入时自动识别文字" />
+                                                    <ToggleSwitch
+                                                        x:Name="OcrEnabledSwitch"
+                                                        Grid.Column="1"
+                                                        MinWidth="0"
+                                                        VerticalAlignment="Center"
+                                                        Toggled="OnModelSwitchToggled" />
+                                                </Grid>
 
                                                 <Border
                                                     Padding="14"
@@ -1167,7 +1175,22 @@
                                                     </Border>
                                                 </Grid>
 
-                                                <ToggleSwitch x:Name="TagEnabledSwitch" Header="导入时自动添加标签" Toggled="OnModelSwitchToggled" />
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock
+                                                        VerticalAlignment="Center"
+                                                        FontSize="14"
+                                                        Text="导入时自动添加标签" />
+                                                    <ToggleSwitch
+                                                        x:Name="TagEnabledSwitch"
+                                                        Grid.Column="1"
+                                                        MinWidth="0"
+                                                        VerticalAlignment="Center"
+                                                        Toggled="OnModelSwitchToggled" />
+                                                </Grid>
 
                                                 <Border
                                                     Padding="14"
