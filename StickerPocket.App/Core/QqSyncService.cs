@@ -304,22 +304,43 @@ public sealed partial class QqSyncService
             var skipped = 0;
             var processed = 0;
 
-            foreach (var entry in entries)
+            // 与电脑 QQ 同样的思路：读取 + 解密占主要耗时，先小批并发解完再串行落盘。
+            const int DecodeBatch = 8;
+            for (var start = 0; start < entries.Count; start += DecodeBatch)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                try
+                var slice = entries.GetRange(start, Math.Min(DecodeBatch, entries.Count - start));
+                var decodedSlice = await Task.WhenAll(slice.Select(async entry =>
                 {
-                    var info = new FileInfo(entry.File);
-                    if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes)
+                    try
                     {
-                        skipped++;
-                    }
-                    else
-                    {
+                        var info = new FileInfo(entry.File);
+                        if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes)
+                        {
+                            return (DecodedImage?)null;
+                        }
+
                         var source = await File.ReadAllBytesAsync(entry.File, cancellationToken);
-                        var decoded = await Task.Run(
-                            () => ImageInspector.DecodeQqImage(source), cancellationToken);
+                        return await Task.Run(() => ImageInspector.DecodeQqImage(source), cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        return null;
+                    }
+                }));
+
+                for (var index = 0; index < slice.Count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var entry = slice[index];
+                    var decoded = decodedSlice[index];
+
+                    try
+                    {
                         if (decoded == null)
                         {
                             skipped++;
@@ -376,27 +397,27 @@ public sealed partial class QqSyncService
                             }
                         }
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
-                    skipped++;
-                }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        skipped++;
+                    }
 
-                processed++;
-                if (processed % 25 == 0 || processed == total)
-                {
-                    reporter.Report(new SyncProgress(
-                        "scan",
-                        $"正在解析 QQ 表情… {processed}/{total}",
-                        processed,
-                        total,
-                        added,
-                        duplicates,
-                        skipped));
+                    processed++;
+                    if (processed % 25 == 0 || processed == total)
+                    {
+                        reporter.Report(new SyncProgress(
+                            "scan",
+                            $"正在解析 QQ 表情… {processed}/{total}",
+                            processed,
+                            total,
+                            added,
+                            duplicates,
+                            skipped));
+                    }
                 }
             }
 

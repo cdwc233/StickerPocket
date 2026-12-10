@@ -152,22 +152,44 @@ public sealed class PcQqImportService
         var skipped = 0;
         var processed = 0;
 
-        foreach (var file in entries)
+        // 读取 + 解密是这里的主要耗时，而且每条都 await 在 CPU 上，等于全程串行。
+        // 先按小批并发解出来，再串行落盘：批次不宜大，单文件上限 60MB，太大会顶内存。
+        const int DecodeBatch = 8;
+        for (var start = 0; start < entries.Count; start += DecodeBatch)
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            try
+            var slice = entries.GetRange(start, Math.Min(DecodeBatch, entries.Count - start));
+            var decodedSlice = await Task.WhenAll(slice.Select(async file =>
             {
-                var info = new FileInfo(file);
-                if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes)
+                try
                 {
-                    skipped++;
+                    var info = new FileInfo(file);
+                    if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes)
+                    {
+                        return (DecodedImage?)null;
+                    }
+
+                    var bytes = await File.ReadAllBytesAsync(file, cancellationToken);
+                    return await Task.Run(() => ImageInspector.DecodeQqImage(bytes), cancellationToken);
                 }
-                else
+                catch (OperationCanceledException)
                 {
-                    var sourceBytes = await File.ReadAllBytesAsync(file, cancellationToken);
-                    var decoded = await Task.Run(
-                        () => ImageInspector.DecodeQqImage(sourceBytes), cancellationToken);
+                    throw;
+                }
+                catch
+                {
+                    return null;
+                }
+            }));
+
+            for (var index = 0; index < slice.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var file = slice[index];
+                var decoded = decodedSlice[index];
+
+                try
+                {
                     if (decoded == null)
                     {
                         skipped++;
@@ -216,27 +238,27 @@ public sealed class PcQqImportService
                         }
                     }
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
-                skipped++;
-            }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    skipped++;
+                }
 
-            processed++;
-            if (processed % 25 == 0 || processed == total)
-            {
-                reporter.Report(new SyncProgress(
-                    "pcqq-scan",
-                    $"正在读取电脑 QQ 收藏… {processed}/{total}",
-                    processed,
-                    total,
-                    added,
-                    duplicates,
-                    skipped));
+                processed++;
+                if (processed % 25 == 0 || processed == total)
+                {
+                    reporter.Report(new SyncProgress(
+                        "pcqq-scan",
+                        $"正在读取电脑 QQ 收藏… {processed}/{total}",
+                        processed,
+                        total,
+                        added,
+                        duplicates,
+                        skipped));
+                }
             }
         }
 

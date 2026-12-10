@@ -9,6 +9,7 @@ import argparse
 import ctypes
 import glob
 import json
+import multiprocessing
 import os
 import sys
 
@@ -201,11 +202,13 @@ def decode_mode(fn, out_buf, data, mode):
 
 
 def decode_one(fn, out_buf, data):
+    # 微信表情以动图为主：先试动图模式，命中就直接返回，
+    # 省掉原来无论结果如何都会多跑一次 PNG 解码的开销。
     gif = decode_mode(fn, out_buf, data, 3)
-    png = decode_mode(fn, out_buf, data, 1)
-
     if gif and extension_of(gif) == "gif" and gif_frames(gif) > 1:
         return gif, "gif"
+
+    png = decode_mode(fn, out_buf, data, 1)
     if png:
         ext = extension_of(png)
         if ext:
@@ -225,11 +228,97 @@ def decode_one(fn, out_buf, data):
     return None, None
 
 
+_WORKER = None
+
+
+def init_worker(dll_path):
+    """子进程初始化：各自加载一份解码器，避免多进程共享 DLL 内部状态。"""
+    global _WORKER
+    _WORKER = (make_decoder(dll_path), ctypes.create_string_buffer(MAX_OUTPUT))
+
+
+def decode_file(job):
+    """子进程任务：解一个文件并直接落盘，返回 (stem, ext)；失败时 ext 为 None。"""
+    src, out_dir = job
+    fn, out_buf = _WORKER
+    stem = os.path.splitext(os.path.basename(src))[0]
+    try:
+        data = open(src, "rb").read()
+    except OSError:
+        return stem, None
+
+    out, ext = decode_one(fn, out_buf, data)
+    if not out:
+        return stem, None
+
+    with open(os.path.join(out_dir, f"{stem}.{ext}"), "wb") as fh:
+        fh.write(out)
+    return stem, ext
+
+
+def resolve_jobs(requested, total):
+    if requested is not None:
+        return max(1, min(requested, 8))
+    # 默认取核数一半、最多 4 路：再高就是争抢 CPU 和磁盘，收益反而变小。
+    if total < 8:
+        return 1
+    return max(1, min((os.cpu_count() or 2) // 2, 4))
+
+
+def run_serial(fn, files, out_dir, total):
+    decoded = 0
+    animated = 0
+    failed = []
+    out_buf = ctypes.create_string_buffer(MAX_OUTPUT)
+    for index, src in enumerate(files, 1):
+        stem = os.path.splitext(os.path.basename(src))[0]
+        try:
+            try:
+                data = open(src, "rb").read()
+            except OSError:
+                failed.append(stem)
+                continue
+            out, ext = decode_one(fn, out_buf, data)
+            if not out:
+                failed.append(stem)
+                continue
+            with open(os.path.join(out_dir, f"{stem}.{ext}"), "wb") as fh:
+                fh.write(out)
+            decoded += 1
+            if ext == "gif":
+                animated += 1
+        finally:
+            # 进度走 stderr，stdout 末尾那行 JSON 才是调用方解析的结果。
+            print(f"PROGRESS {index}/{total}", file=sys.stderr, flush=True)
+
+    return decoded, animated, failed
+
+
+def run_parallel(dll_path, files, out_dir, jobs, total):
+    decoded = 0
+    animated = 0
+    failed = []
+    with multiprocessing.Pool(jobs, initializer=init_worker, initargs=(dll_path,)) as pool:
+        for index, (stem, ext) in enumerate(
+            pool.imap_unordered(decode_file, [(src, out_dir) for src in files]), 1
+        ):
+            if ext:
+                decoded += 1
+                if ext == "gif":
+                    animated += 1
+            else:
+                failed.append(stem)
+            print(f"PROGRESS {index}/{total}", file=sys.stderr, flush=True)
+
+    return decoded, animated, failed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--dll")
+    ap.add_argument("--jobs", type=int, default=None, help="并发进程数，默认按 CPU 核数自动选择")
     args = ap.parse_args()
 
     dll_path = find_dll(args.dll)
@@ -245,26 +334,19 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     files = sorted(glob.glob(os.path.join(args.src, "*.wxgf")))
-    decoded = 0
-    animated = 0
+    total = len(files)
+
+    jobs = resolve_jobs(args.jobs, total)
+    decoded = animated = 0
     failed = []
-    out_buf = ctypes.create_string_buffer(MAX_OUTPUT)
-    for src in files:
-        stem = os.path.splitext(os.path.basename(src))[0]
+    if jobs > 1:
         try:
-            data = open(src, "rb").read()
-        except OSError:
-            failed.append(stem)
-            continue
-        out, ext = decode_one(fn, out_buf, data)
-        if not out:
-            failed.append(stem)
-            continue
-        with open(os.path.join(args.out, f"{stem}.{ext}"), "wb") as fh:
-            fh.write(out)
-        decoded += 1
-        if ext == "gif":
-            animated += 1
+            decoded, animated, failed = run_parallel(dll_path, files, args.out, jobs, total)
+        except Exception as exc:  # 进程池崩了就退回单进程，慢一点但不会整段失败
+            print(f"并发解码失败（{exc}），改用单进程", file=sys.stderr, flush=True)
+            decoded, animated, failed = run_serial(fn, files, args.out, total)
+    else:
+        decoded, animated, failed = run_serial(fn, files, args.out, total)
 
     print(
         json.dumps(
@@ -274,6 +356,7 @@ def main():
                 "total": len(files),
                 "decoded": decoded,
                 "animated": animated,
+                "jobs": jobs,
                 "failed": failed[:20],
             },
             ensure_ascii=False,

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
@@ -411,7 +412,7 @@ public sealed partial class WeChatImportService
             entry.Buffer = null;
         }
 
-        await RunWxgfDecoderAsync(wxgfDir, decodedDir, cancellationToken);
+        await RunWxgfDecoderAsync(wxgfDir, decodedDir, reporter, cancellationToken);
 
         var decoded = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(decodedDir))
@@ -464,6 +465,7 @@ public sealed partial class WeChatImportService
     private static async Task RunWxgfDecoderAsync(
         string sourceDirectory,
         string outputDirectory,
+        IProgress<SyncProgress> reporter,
         CancellationToken cancellationToken)
     {
         var script = DecoderScriptPath();
@@ -477,7 +479,7 @@ public sealed partial class WeChatImportService
         {
             try
             {
-                await RunPythonDecoderAsync(python, script, sourceDirectory, outputDirectory, cancellationToken);
+                await RunPythonDecoderAsync(python, script, sourceDirectory, outputDirectory, reporter, cancellationToken);
                 return;
             }
             catch (Win32Exception error) when (error.NativeErrorCode == 2)
@@ -496,6 +498,7 @@ public sealed partial class WeChatImportService
         string script,
         string sourceDirectory,
         string outputDirectory,
+        IProgress<SyncProgress> reporter,
         CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo
@@ -516,7 +519,8 @@ public sealed partial class WeChatImportService
         using var process = new Process { StartInfo = startInfo };
         process.Start();
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        // stderr 逐行读：脚本每解码完一张就打一行 PROGRESS，实时转成进度，剩下的留作错误详情。
+        var stderrTask = ReadDecoderStderrAsync(process.StandardError, reporter);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
@@ -568,6 +572,34 @@ public sealed partial class WeChatImportService
                 reportMessage
                 ?? (stderr.Trim().Length > 0 ? stderr.Trim() : $"微信表情解码进程退出（{process.ExitCode}）"));
         }
+    }
+
+    /// <summary>逐行读解码器 stderr：PROGRESS 行转成进度上报，其余累积起来当作错误详情。</summary>
+    private static async Task<string> ReadDecoderStderrAsync(StreamReader reader, IProgress<SyncProgress> reporter)
+    {
+        const string prefix = "PROGRESS ";
+        var rest = new StringBuilder();
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            if (line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                var payload = line[prefix.Length..];
+                var slash = payload.IndexOf('/');
+                if (slash > 0
+                    && int.TryParse(payload[..slash], out var done)
+                    && int.TryParse(payload[(slash + 1)..], out var total)
+                    && total > 0)
+                {
+                    reporter.Report(new SyncProgress(
+                        "wechat-decode", $"正在转换微信表情… {done}/{total}", done, total));
+                }
+                continue;
+            }
+
+            rest.AppendLine(line);
+        }
+
+        return rest.ToString();
     }
 
     private static string DecoderScriptPath()

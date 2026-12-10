@@ -39,7 +39,8 @@ public sealed record DouyinImportResult(
 public sealed class DouyinEmojiService
 {
     private const long MaxFileBytes = 30L * 1024 * 1024;
-    private const int DownloadConcurrency = 4;
+    // 抖音图片 CDN 对并发比较宽容，6 路能明显快过 4 路，再高收益就变小了。
+    private const int DownloadConcurrency = 6;
 
     private static readonly HttpClient Http = CreateClient();
 
