@@ -127,7 +127,10 @@
 
                     <Grid Grid.Row="2">
                         <Grid x:Name="ImportView" Visibility="Collapsed">
-                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer
+                            HorizontalContentAlignment="Stretch"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
                                 <Grid Margin="28,20,28,24">
                                     <StackPanel Spacing="18">
                                         <StackPanel Spacing="6">
@@ -177,11 +180,12 @@
 
                                                     <StackPanel
                                                         Grid.Column="2"
+                                                        MinWidth="140"
                                                         VerticalAlignment="Center"
-                                                        Orientation="Horizontal"
                                                         Spacing="8">
                                                         <Button
                                                             x:Name="PhoneImportButton"
+                                                            HorizontalAlignment="Stretch"
                                                             Click="OnPhoneImportClick"
                                                             Style="{StaticResource AccentButtonStyle}">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -191,6 +195,7 @@
                                                         </Button>
                                                         <Button
                                                             x:Name="PcQqButton"
+                                                            HorizontalAlignment="Stretch"
                                                             Click="OnPcQqClick"
                                                             Style="{StaticResource AccentButtonStyle}">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -286,7 +291,7 @@
                                                     <TextBlock
                                                         FontSize="12"
                                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        Text="内置浏览器登录抖音后一键读取收藏表情；动态表情可转成微信能发的 GIF。登录状态会保留。"
+                                                        Text="内置浏览器登录抖音后一键读取收藏表情"
                                                         TextWrapping="Wrap" />
                                                 </StackPanel>
 
@@ -300,6 +305,55 @@
                                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                                         <FontIcon FontSize="14" Glyph="&#xE72C;" />
                                                         <TextBlock Text="导入抖音表情" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <Grid ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <Image
+                                                    Width="44"
+                                                    Height="44"
+                                                    VerticalAlignment="Center">
+                                                    <Image.Source>
+                                                        <SvgImageSource UriSource="ms-appx:///Assets/Brands/telegram.svg" />
+                                                    </Image.Source>
+                                                </Image>
+
+                                                <StackPanel
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Spacing="4">
+                                                    <TextBlock FontSize="17" FontWeight="SemiBold" Text="Telegram 表情包" />
+                                                    <TextBlock
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="读取本机 Telegram 桌面版「已缓存」的贴纸包。"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
+
+                                                <Button
+                                                    x:Name="TelegramButton"
+                                                    Grid.Column="2"
+                                                    MinWidth="140"
+                                                    VerticalAlignment="Center"
+                                                    Click="OnTelegramClick"
+                                                    Style="{StaticResource AccentButtonStyle}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                                        <TextBlock Text="导入 Telegram" />
                                                     </StackPanel>
                                                 </Button>
                                             </Grid>
@@ -357,39 +411,17 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Border
-                                        Padding="4"
-                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="12">
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <ToggleButton
-                                                x:Name="AllFilterButton"
-                                                Padding="12,7"
-                                                Click="OnSourceFilterClick"
-                                                Content="全部 0"
-                                                Tag="all" />
-                                            <ToggleButton
-                                                x:Name="QqFilterButton"
-                                                Padding="12,7"
-                                                Click="OnSourceFilterClick"
-                                                Content="QQ 0"
-                                                Tag="qq" />
-                                            <ToggleButton
-                                                x:Name="WechatFilterButton"
-                                                Padding="12,7"
-                                                Click="OnSourceFilterClick"
-                                                Content="微信 0"
-                                                Tag="wechat" />
-                                            <ToggleButton
-                                                x:Name="DouyinFilterButton"
-                                                Padding="12,7"
-                                                Click="OnSourceFilterClick"
-                                                Content="抖音 0"
-                                                Tag="douyin" />
-                                        </StackPanel>
-                                    </Border>
+                                    <ComboBox
+                                        x:Name="SourceFilterBox"
+                                        MinWidth="160"
+                                        Padding="12,7"
+                                        SelectionChanged="OnSourceFilterChanged">
+                                        <ComboBoxItem Content="全部" Tag="all" />
+                                        <ComboBoxItem Content="QQ" Tag="qq" />
+                                        <ComboBoxItem Content="微信" Tag="wechat" />
+                                        <ComboBoxItem Content="抖音" Tag="douyin" />
+                                        <ComboBoxItem Content="Telegram" Tag="telegram" />
+                                    </ComboBox>
                                     <AutoSuggestBox
                                         x:Name="SearchBox"
                                         Grid.Column="1"
@@ -671,7 +703,10 @@
                             <Button x:Name="OnlineMoreButton" Grid.Row="4" Margin="0,12,0,0" HorizontalAlignment="Center" Content="加载更多" Click="OnOnlineMoreClick" Visibility="Collapsed" />
                         </Grid>
                         <Grid x:Name="SettingsView" Visibility="Collapsed">
-                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer
+                            HorizontalContentAlignment="Stretch"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
                                 <Grid Margin="28,20,28,24">
                                     <StackPanel Spacing="18">
                                         <StackPanel Spacing="6">
@@ -703,6 +738,7 @@
                                                             Padding="0"
                                                             Background="{ThemeResource ControlFillColorDefaultBrush}"
                                                             BorderThickness="0"
+                                                            CornerRadius="16"
                                                             Click="OnAccentSystemClick">
                                                             <Border
                                                                 x:Name="AccentSystemRing"
@@ -726,6 +762,7 @@
                                                             Padding="0"
                                                             Background="{ThemeResource ControlFillColorDefaultBrush}"
                                                             BorderThickness="0"
+                                                            CornerRadius="16"
                                                             Click="OnAccentCustomClick">
                                                             <Border
                                                                 x:Name="AccentCustomRing"
@@ -770,7 +807,7 @@
                                                     <TextBlock
                                                         FontSize="12.5"
                                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        Text="自动扫描本机 QQ、微信的数据目录。若你改过安装位置或数据目录位置，可在这里手动指定；登录过多个账号时，在下拉框里选择要导入的账号。"
+                                                        Text="自动扫描本机 QQ、微信、Telegram 的数据目录。若你改过安装位置或数据目录位置，可在这里手动指定；登录过多个账号时，在下拉框里选择要导入的账号。"
                                                         TextWrapping="Wrap" />
                                                 </StackPanel>
 
@@ -884,6 +921,57 @@
                                                             <Button x:Name="WechatRescanButton" Click="OnWechatRescanClick" Content="重新扫描" />
                                                             <Button x:Name="WechatChooseButton" Click="OnWechatChooseDirectoryClick" Content="手动选择目录…" />
                                                             <Button x:Name="WechatResetButton" Click="OnWechatResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <Border
+                                                    Padding="14"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    CornerRadius="10">
+                                                    <StackPanel Spacing="10">
+                                                        <Grid>
+                                                            <TextBlock
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Text="Telegram 桌面版" />
+                                                            <Border
+                                                                Padding="10,5"
+                                                                HorizontalAlignment="Right"
+                                                                VerticalAlignment="Top"
+                                                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                                CornerRadius="6">
+                                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                                    <Ellipse
+                                                                        x:Name="TelegramSettingsDot"
+                                                                        Width="7"
+                                                                        Height="7"
+                                                                        VerticalAlignment="Center"
+                                                                        Fill="#C4C7D4" />
+                                                                    <TextBlock
+                                                                        x:Name="TelegramSettingsStatus"
+                                                                        FontSize="12"
+                                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                        Text="正在扫描…" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </Grid>
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="默认自动探测。找不到时可手动指定：「tdata」目录（含 key_datas）或它的上级目录（如 …\Telegram Desktop）。"
+                                                            TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            x:Name="TelegramSourcePath"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            IsTextSelectionEnabled="True"
+                                                            TextWrapping="Wrap" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Button x:Name="TelegramRescanButton" Click="OnTelegramRescanClick" Content="重新扫描" />
+                                                            <Button x:Name="TelegramChooseButton" Click="OnTelegramChooseDirectoryClick" Content="手动选择目录…" />
+                                                            <Button x:Name="TelegramResetButton" Click="OnTelegramResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
                                                         </StackPanel>
                                                     </StackPanel>
                                                 </Border>
@@ -1131,7 +1219,10 @@
                         </Grid>
 
                         <Grid x:Name="AboutView" Visibility="Collapsed">
-                            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer
+                            HorizontalContentAlignment="Stretch"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
                                 <Grid Margin="28,20,28,24">
                                     <StackPanel Spacing="18">
                                         <StackPanel Orientation="Horizontal" Spacing="16">
@@ -1145,9 +1236,13 @@
                                             <StackPanel VerticalAlignment="Center" Spacing="4">
                                                 <TextBlock FontSize="26" FontWeight="SemiBold" Text="表情口袋 · StickerPocket" />
                                                 <TextBlock
-                                                    x:Name="AboutVersionText"
                                                     FontSize="13"
                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="把散落在各个客户端里的表情，收进一个自己能掌控的库" />
+                                                <TextBlock
+                                                    x:Name="AboutVersionText"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                     Text="版本 1.0.0" />
                                             </StackPanel>
                                         </StackPanel>
@@ -1158,13 +1253,13 @@
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                             BorderThickness="1"
                                             CornerRadius="16">
-                                            <StackPanel Spacing="8">
-                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="软件介绍" />
+                                            <StackPanel Spacing="10">
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="它能做什么" />
                                                 <TextBlock
                                                     FontSize="12.5"
                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                     LineHeight="22"
-                                                    Text="表情口袋是一款完全在本机运行的表情收藏管理工具：把散落在手机 QQ、电脑 QQ、电脑微信和抖音里的表情集中到同一个本地表情库，再提供搜索、筛选、星标、文字识别、自动标签和批量导出等整理能力。应用不依赖任何云端服务，所有图片、索引和设置都保存在你自己的数据目录中。"
+                                                    Text="把手机 QQ、电脑 QQ、电脑微信、抖音收藏和 Telegram 贴纸包里的表情导入同一个本地表情库，再按来源、标签、识别出的文字去检索，标记常用的几张，需要时批量导出。&#x0a;&#x0a;整个应用在本机运行，图片、索引与设置都保存在你自己的数据目录里。"
                                                     TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
@@ -1175,41 +1270,7 @@
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                             BorderThickness="1"
                                             CornerRadius="16">
-                                            <StackPanel Spacing="10">
-                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="数据与隐私" />
-                                                <TextBlock
-                                                    FontSize="12.5"
-                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                    LineHeight="22"
-                                                    Text="• 所有表情、索引、标记与设置只保存在本机数据目录，不上传任何数据。&#x0a;• 仅读取与表情相关的文件，不触碰聊天记录内容。&#x0a;• 微信数据库密钥仅在导入期间驻留内存，不写入磁盘。&#x0a;• 抖音登录态只保存在本机内置浏览器中。&#x0a;• 在线搜索为可选功能，使用时会按你输入的关键词访问第三方网站。"
-                                                    TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </Border>
-
-                                        <Border
-                                            Padding="20"
-                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="16">
-                                            <StackPanel Spacing="10">
-                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="法律声明" />
-                                                <TextBlock
-                                                    FontSize="12.5"
-                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                    LineHeight="22"
-                                                    Text="• 本产品是独立开发的第三方本地工具，与腾讯 QQ、微信、抖音等软件的运营方及其关联公司不存在任何隶属、合作、赞助或授权关系，亦未获得其认可。&#x0a;• “QQ”“微信”“抖音”等名称、商标及产品形象归各自权利人所有，本产品仅在描述数据兼容性时作说明性引用，不构成任何官方背书。&#x0a;• 本产品不破解、不修改、不干扰上述客户端软件及其服务，仅在用户本人登录的前提下读取用户本机上自行产生的表情数据文件。&#x0a;• 用户应遵守相关平台的用户协议及适用法律法规，因违规使用产生的责任由用户自行承担。&#x0a;• 收录的表情作品版权归原作者或创作者所有，导出内容仅供个人收藏使用，请勿用于商业用途或再分发。&#x0a;• 本产品按「现状」提供，不附带任何形式的保证；对因使用本产品造成的任何损失，开发者不承担责任。"
-                                                    TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </Border>
-
-                                        <Border
-                                            Padding="20"
-                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="16">
-                                            <StackPanel Spacing="10">
+                                            <StackPanel Spacing="12">
                                                 <TextBlock FontSize="15" FontWeight="SemiBold" Text="运行环境" />
                                                 <Grid ColumnSpacing="12">
                                                     <Grid.ColumnDefinitions>
@@ -1227,6 +1288,12 @@
                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                             IsTextSelectionEnabled="True"
                                                             TextWrapping="Wrap" />
+                                                        <TextBlock
+                                                            x:Name="AboutCacheText"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                            Text="缓存占用：统计中…"
+                                                            TextWrapping="Wrap" />
                                                     </StackPanel>
                                                     <StackPanel
                                                         Grid.Column="1"
@@ -1242,6 +1309,23 @@
                                                             Content="清除缓存" />
                                                     </StackPanel>
                                                 </Grid>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border
+                                            Padding="20"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock FontSize="15" FontWeight="SemiBold" Text="法律声明" />
+                                                <TextBlock
+                                                    FontSize="12.5"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    LineHeight="22"
+                                                    Text="• 本产品是独立开发的第三方本地工具，与腾讯 QQ、微信、抖音等软件的运营方及其关联公司不存在任何隶属、合作、赞助或授权关系，亦未获得其认可。&#x0a;• “QQ”“微信”“抖音”等名称、商标及产品形象归各自权利人所有，本产品仅在描述数据兼容性时作说明性引用，不构成任何官方背书。&#x0a;• 本产品不破解、不修改、不干扰上述客户端软件及其服务，仅在用户本人登录的前提下读取用户本机上自行产生的表情数据文件。&#x0a;• 用户应遵守相关平台的用户协议及适用法律法规，因违规使用产生的责任由用户自行承担。&#x0a;• 收录的表情作品版权归原作者或创作者所有，导出内容仅供个人收藏使用，请勿用于商业用途或再分发。&#x0a;• 本产品按「现状」提供，不附带任何形式的保证；对因使用本产品造成的任何损失，开发者不承担责任。"
+                                                    TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>

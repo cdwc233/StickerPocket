@@ -22,8 +22,6 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    private static CoreWebView2Environment? _sharedEnvironment;
-
     private readonly LibraryStore _cache;
     private readonly DouyinEmojiService _service = new();
     private readonly TaskCompletionSource<DouyinImportResult?> _completion =
@@ -128,7 +126,7 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
         try
         {
             SetStatus("正在启动内置浏览器…", indeterminate: true);
-            var environment = await GetSharedEnvironmentAsync();
+            var environment = await WebViewEnvironment.GetAsync();
             await Browser.EnsureCoreWebView2Async(environment);
 
             _core = Browser.CoreWebView2;
@@ -161,27 +159,9 @@ public sealed partial class DouyinImportWindow : Window, IDouyinTranscoder
     }
 
     /// <summary>
-    /// WebView2 环境必须全进程复用：同一控件换环境会抛
-    /// "already initialized with a different CoreWebView2Environment"。
-    /// 用户资料目录固定在 LocalAppData，避免应用目录不可写导致登录态丢失。
+    /// WebView2 环境必须全进程复用，统一由 WebViewEnvironment 提供，
+    /// 避免与转码窗口争用同一用户资料目录。
     /// </summary>
-    private static async Task<CoreWebView2Environment> GetSharedEnvironmentAsync()
-    {
-        if (_sharedEnvironment != null) return _sharedEnvironment;
-
-        var profile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "StickerPocket",
-            "douyin-profile");
-        Directory.CreateDirectory(profile);
-
-        _sharedEnvironment = await CoreWebView2Environment.CreateWithOptionsAsync(
-            null,
-            profile,
-            new CoreWebView2EnvironmentOptions());
-        return _sharedEnvironment;
-    }
-
     private void OnBrowserProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
     {
         SetStatus($"内置浏览器进程异常退出（{args.ProcessFailedKind}），请关闭窗口后重试。", indeterminate: false);

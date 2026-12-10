@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using StickerPocket.Core;
+using StickerPocket.Core.Telegram;
 using StickerPocket.Core.WeChat;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -22,6 +23,7 @@ public sealed partial class LibraryPage : Page
     private readonly PcQqImportService _pcQqService = new();
     private readonly WeChatImportService _wechatService = new();
     private readonly DouyinEmojiService _douyinService = new();
+    private readonly TelegramImportService _telegramService = new();
     private readonly OcrService _ocr = new();
     private readonly OcrIndexService _ocrIndexer;
     private readonly ImageTagService _tagger = new();
@@ -31,6 +33,7 @@ public sealed partial class LibraryPage : Page
     private List<LibraryItem> _items = new();
     private readonly HashSet<string> _selected = new();
     private string _sourceFilter = "all";
+    private bool _filterSync;
     private string _query = "";
     private string _emptyAction = "search";
     private bool _starredOnly;
@@ -359,6 +362,7 @@ public sealed partial class LibraryPage : Page
 
     private List<PcQqSource> _qqSources = new();
     private List<WeChatAccount> _wechatAccounts = new();
+    private TelegramSourceProbe? _telegramProbe;
     private bool _sourceUiUpdating;
 
     private async Task RefreshSourcesAsync()
@@ -371,6 +375,31 @@ public sealed partial class LibraryPage : Page
         _qqSources = qq;
         _wechatAccounts = wechat;
         UpdateSourceUi();
+        await RefreshTelegramSourceAsync();
+    }
+
+    /// <summary>探测 Telegram 本地数据，更新设置页里的状态；不阻断导入。</summary>
+    private async Task RefreshTelegramSourceAsync()
+    {
+        var settings = ((App)Application.Current).Settings;
+        TelegramSourceProbe? probe = null;
+        try
+        {
+            probe = await Task.Run(() => _telegramService.Find(settings.TelegramDirectory));
+        }
+        catch
+        {
+            // 探测失败按未找到处理，导入时再给出具体原因。
+        }
+
+        _telegramProbe = probe;
+        var configured = string.IsNullOrWhiteSpace(settings.TelegramDirectory) ? "自动探测" : "手动指定";
+        TelegramSettingsDot.Fill = new SolidColorBrush(
+            probe == null ? Microsoft.UI.Colors.Tomato : Microsoft.UI.Colors.LimeGreen);
+        TelegramSettingsStatus.Text = probe == null ? "未找到" : "已找到";
+        TelegramSourcePath.Text = probe == null
+            ? "未找到 Telegram 桌面版数据。请先在本机登录桌面版，或点「手动选择目录…」指定 tdata 目录。"
+            : $"{configured}：{probe.TdataPath}";
     }
 
     private async Task<PcQqSource?> ResolveQqSourceAsync()
@@ -406,6 +435,9 @@ public sealed partial class LibraryPage : Page
                 ? Visibility.Collapsed
                 : Visibility.Visible;
             WechatResetButton.Visibility = string.IsNullOrWhiteSpace(settings.WeChatDirectory)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            TelegramResetButton.Visibility = string.IsNullOrWhiteSpace(settings.TelegramDirectory)
                 ? Visibility.Collapsed
                 : Visibility.Visible;
 
@@ -545,6 +577,31 @@ public sealed partial class LibraryPage : Page
 
     private async void OnWechatResetDirectoryClick(object sender, RoutedEventArgs e) =>
         await SaveSourceDirectoryAsync(false, null);
+
+    private async void OnTelegramRescanClick(object sender, RoutedEventArgs e) =>
+        await RefreshTelegramSourceAsync();
+
+    private async void OnTelegramChooseDirectoryClick(object sender, RoutedEventArgs e)
+    {
+        var folder = await PickFolderAsync(
+            "选择 Telegram 数据目录：tdata 或它的上级目录",
+            SuggestTelegramDirectory());
+        if (folder == null) return;
+
+        await SaveTelegramDirectoryAsync(folder);
+        if (_telegramProbe == null)
+        {
+            ShowNotice(
+                $"在「{folder}」里没有找到 Telegram 的 tdata 数据，请选择包含 key_datas 的目录。",
+                InfoBarSeverity.Warning);
+        }
+    }
+
+    private async void OnTelegramResetDirectoryClick(object sender, RoutedEventArgs e)
+    {
+        await SaveTelegramDirectoryAsync(null);
+        ShowNotice("已清除手动目录，恢复自动探测。", InfoBarSeverity.Informational);
+    }
 
     private void OnQqAccountChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -827,13 +884,92 @@ public sealed partial class LibraryPage : Page
         });
     }
 
+    private async void OnTelegramClick(object sender, RoutedEventArgs e)
+    {
+        var settings = ((App)Application.Current).Settings;
+        var probe = await Task.Run(() => _telegramService.Find(settings.TelegramDirectory));
+        if (probe == null)
+        {
+            var picked = await PickFolderAsync(
+                "选择 Telegram 的 tdata 目录",
+                SuggestTelegramDirectory());
+            if (picked == null) return;
+
+            await SaveTelegramDirectoryAsync(picked);
+            var saved = ((App)Application.Current).Settings.TelegramDirectory;
+            probe = await Task.Run(() => _telegramService.Find(saved));
+            if (probe == null)
+            {
+                ShowNotice(
+                    "所选目录里没有 Telegram 的 tdata 数据，请选择包含 key_datas 的目录。",
+                    InfoBarSeverity.Warning);
+                return;
+            }
+        }
+
+        await RunImportAsync("Telegram", async (cache, progress) =>
+        {
+            // 动画贴纸交给应用内多路 WebView2 并行转码：窗口全部在屏幕外，用户只看顶部进度。
+            // 池按需初始化：没有动画贴纸时不会创建任何窗口。
+            var converter = new StickerTranscoderPool();
+            try
+            {
+                var result = await _telegramService.ImportAsync(
+                    cache,
+                    progress,
+                    CancellationToken.None,
+                    ((App)Application.Current).Settings.TelegramDirectory,
+                    converter);
+
+                var failed = result.Missing + result.Unsupported + result.Invalid;
+                return (result.Duplicates, failed, result.Warnings);
+            }
+            finally
+            {
+                converter.Shutdown();
+            }
+        }, groupItems: true);
+    }
+
+    private string? SuggestTelegramDirectory()
+    {
+        var settings = ((App)Application.Current).Settings;
+        if (!string.IsNullOrWhiteSpace(settings.TelegramDirectory)
+            && Directory.Exists(settings.TelegramDirectory))
+        {
+            return settings.TelegramDirectory;
+        }
+
+        return _telegramService.Find(null)?.TdataPath;
+    }
+
+    private async Task SaveTelegramDirectoryAsync(string? directory)
+    {
+        var app = (App)Application.Current;
+        var previous = app.Settings.TelegramDirectory;
+        app.Settings.TelegramDirectory = directory;
+        try
+        {
+            app.Settings.Save(app.DataDirectory);
+        }
+        catch (Exception error)
+        {
+            app.Settings.TelegramDirectory = previous;
+            ShowNotice($"保存路径失败：{error.Message}", InfoBarSeverity.Error);
+            return;
+        }
+
+        await RefreshTelegramSourceAsync();
+        UpdateSourceUi();
+    }
+
     private async Task RunImportAsync(string source, Func<LibraryStore, IProgress<SyncProgress>,
         Task<(int Duplicates, int Skipped, List<string> Warnings)>> scan, bool groupItems = false)
     {
         if (!_loaded || _syncing || _ocrRunning || _ocrLoading || _tagRunning || _tagLoading) return;
 
         _syncing = true;
-        WechatButton.IsEnabled = PcQqButton.IsEnabled = DouyinButton.IsEnabled = false;
+        WechatButton.IsEnabled = PcQqButton.IsEnabled = DouyinButton.IsEnabled = TelegramButton.IsEnabled = false;
         UpdateAiUi();
         ShowSyncBanner($"正在读取{source}并缓存候选表情…");
         var cache = new LibraryStore(Path.Combine(_store.DataDirectory, "import-cache", Guid.NewGuid().ToString("N")));
@@ -919,7 +1055,7 @@ public sealed partial class LibraryPage : Page
             catch (UnauthorizedAccessException) { }
             _syncing = false;
             HideSyncBanner();
-            WechatButton.IsEnabled = PcQqButton.IsEnabled = DouyinButton.IsEnabled = true;
+            WechatButton.IsEnabled = PcQqButton.IsEnabled = DouyinButton.IsEnabled = TelegramButton.IsEnabled = true;
             UpdateAiUi();
         }
     }
@@ -937,6 +1073,8 @@ public sealed partial class LibraryPage : Page
         tags.SelectedIndex = 0;
         var grid = new GridView { SelectionMode = ListViewSelectionMode.Multiple,
             ItemTemplate = (DataTemplate)Resources["ImportCandidateTemplate"], IsSwipeEnabled = false };
+        // 让滚动条常驻：默认是悬停才展开的细条，抓取困难。
+        ScrollViewer.SetVerticalScrollBarVisibility(grid, ScrollBarVisibility.Visible);
         var count = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var selectVisible = new Button { Content = "全选当前结果" };
         var clear = new Button { Content = "清空选择" };
@@ -996,18 +1134,29 @@ public sealed partial class LibraryPage : Page
         var preview = new Grid();
         preview.Children.Add(grid);
         preview.Children.Add(empty);
-        content.Children.Add(preview);
+
+        // 只保留一处滚动：列表自己滚。
+        // 之前是「ContentDialog 模板里的 ContentScrollViewer + 外层 ScrollViewer + 固定高度的 GridView」
+        // 三层叠在一起，右侧出现的滚动条对应的其实是外层（可滚动范围只有几十像素），
+        // 拖动它几乎没有反应，而列表内容再长也拖不动。
+        var body = new Grid();
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(content, 0);
+        Grid.SetRow(preview, 1);
+        body.Children.Add(content);
+        body.Children.Add(preview);
+
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             Title = $"添加表情 · {source}",
-            Content = new ScrollViewer { Content = content },
+            Content = body,
             PrimaryButtonText = "添加到表情库",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
         };
         var root = XamlRoot;
-        var scroller = (ScrollViewer)dialog.Content;
         dialog.Resources["ContentDialogMinWidth"] = 0d;
         dialog.Resources["ContentDialogMaxWidth"] = 1120d;
         dialog.Resources["ContentDialogMaxHeight"] = 760d;
@@ -1016,11 +1165,11 @@ public sealed partial class LibraryPage : Page
         {
             var size = root.Size;
             var width = Math.Clamp(size.Width - 48, 1, 1120);
-            scroller.Width = Math.Max(1, width - 52);
-            scroller.MaxHeight = Math.Clamp(size.Height - 176, 120, 590);
+            body.Width = Math.Max(1, width - 52);
+            // 高度留足标题与按钮的空间，避免 ContentDialog 自身的 ContentScrollViewer 也出现滚动条
+            // （否则又变回两条滚动条，右侧那条会盖住列表的滚动条）。
+            body.Height = Math.Clamp(size.Height - 176, 320, 600);
             var compact = width < 700;
-            var headerHeight = (groupItems ? 112 : 60) + (compact ? 40 : 0) + (details.Count > 0 ? 28 : 0);
-            grid.Height = Math.Clamp(scroller.MaxHeight - headerHeight, 120, 510);
             filters.ColumnDefinitions[1].Width = new GridLength(compact ? 1 : 180, compact ? GridUnitType.Star : GridUnitType.Pixel);
             Grid.SetColumnSpan(search, compact ? 3 : 1);
             Grid.SetColumn(tags, compact ? 0 : 1);
@@ -1122,7 +1271,7 @@ public sealed partial class LibraryPage : Page
             SyncProgressBar.Value = 100;
             SyncDetail.Text = "正在整理本地候选缓存…";
         }
-        else if (progress.Total > 0 && progress.Stage is "scan" or "pcqq-scan" or "wechat-scan" or "wechat-decode" or "douyin-download" or "douyin-convert" or "douyin-save" or "tag" or "ocr")
+        else if (progress.Total > 0 && progress.Stage is "scan" or "pcqq-scan" or "wechat-scan" or "wechat-decode" or "douyin-download" or "douyin-convert" or "douyin-save" or "tag" or "ocr" or "telegram-read" or "telegram-convert")
         {
             SyncProgressBar.IsIndeterminate = false;
             SyncProgressBar.Value = Math.Min(100, progress.Processed * 100.0 / progress.Total);
@@ -1162,6 +1311,7 @@ public sealed partial class LibraryPage : Page
         {
             "wechat" => items.Where(item => item.IsWechat).ToList(),
             "douyin" => items.Where(item => item.Source == "douyin").ToList(),
+            "telegram" => items.Where(item => item.Source == "telegram").ToList(),
             _ => items.Where(item => item.Source == "favorite").ToList(),
         };
     }
@@ -1211,17 +1361,36 @@ public sealed partial class LibraryPage : Page
         var wechat = scope.Count((item) => item.IsWechat);
         var qq = scope.Count(item => item.Source == "favorite");
         var douyin = scope.Count(item => item.Source == "douyin");
+        var telegram = scope.Count(item => item.Source == "telegram");
 
-        AllFilterButton.Content = $"全部 {scope.Count}";
-        QqFilterButton.Content = $"QQ {qq}";
-        WechatFilterButton.Content = $"微信 {wechat}";
-        DouyinFilterButton.Content = $"抖音 {douyin}";
-        AllFilterButton.IsChecked = _sourceFilter == "all";
-        QqFilterButton.IsChecked = _sourceFilter == "qq";
-        WechatFilterButton.IsChecked = _sourceFilter == "wechat";
-        DouyinFilterButton.IsChecked = _sourceFilter == "douyin";
+        // 下拉项文字带上各类数量，切换时一眼能看到哪一类有内容。
+        _filterSync = true;
+        try
+        {
+            SetFilterItemText("all", $"全部（{scope.Count}）");
+            SetFilterItemText("qq", $"QQ（{qq}）");
+            SetFilterItemText("wechat", $"微信（{wechat}）");
+            SetFilterItemText("douyin", $"抖音（{douyin}）");
+            SetFilterItemText("telegram", $"Telegram（{telegram}）");
+
+            var selected = SourceFilterBox.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag as string, _sourceFilter, StringComparison.OrdinalIgnoreCase));
+            if (selected != null) SourceFilterBox.SelectedItem = selected;
+        }
+        finally
+        {
+            _filterSync = false;
+        }
+
         StarredFilterButton.IsChecked = _starredOnly;
         StarredFilterButton.Content = _starredOnly ? $"★ 只看标记（{scope.Count}）" : "★ 只看标记";
+    }
+
+    private void SetFilterItemText(string tag, string text)
+    {
+        var item = SourceFilterBox.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(candidate => string.Equals(candidate.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
+        if (item != null) item.Content = text;
     }
 
     private void UpdateLibraryHeader()
@@ -1350,18 +1519,13 @@ public sealed partial class LibraryPage : Page
         SelectAllButton.Content = allSelected ? "取消全选" : "全选";
     }
 
-    private void OnSourceFilterClick(object sender, RoutedEventArgs e)
+    private void OnSourceFilterChanged(object sender, SelectionChangedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not string source)
-        {
-            return;
-        }
-
-        if (_sourceFilter == source)
-        {
-            UpdateFilterButtons();
-            return;
-        }
+        // UpdateFilterButtons 回写选中项时会触发本事件，用标志位屏蔽。
+        if (_filterSync) return;
+        if (SourceFilterBox.SelectedItem is not ComboBoxItem item) return;
+        if (item.Tag is not string source) return;
+        if (_sourceFilter == source) return;
 
         _sourceFilter = source;
         SetSelectMode(false);
@@ -1824,6 +1988,12 @@ public sealed partial class LibraryPage : Page
         {
             _ = CheckEnabledModelsAsync();
             _ = RefreshSourcesAsync();
+        }
+
+        if (tag == "about" && _loaded)
+        {
+            // 每次进入关于页都重算，缓存被导入或清除后数字才准确。
+            _ = RefreshCacheSizeAsync();
         }
     }
 
@@ -2438,6 +2608,8 @@ public sealed partial class LibraryPage : Page
             ? $"已清除缓存，释放约 {sizeText}。"
             : $"已清除缓存，{failed} 个目录因被占用跳过，其余已释放约 {sizeText}。",
             failed == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning, true);
+
+        await RefreshCacheSizeAsync();
     }
 
     private List<string> CollectCacheDirectories()
@@ -2470,6 +2642,42 @@ public sealed partial class LibraryPage : Page
     private static string FormatCacheSize(long bytes) => bytes >= 1024 * 1024
         ? $"{bytes / (1024.0 * 1024):F1} MB"
         : $"{Math.Max(1, bytes / 1024)} KB";
+
+    /// <summary>统计可清除的缓存占用（导入候选缓存 + 临时工作目录）。</summary>
+    private async Task RefreshCacheSizeAsync()
+    {
+        AboutCacheText.Text = "缓存占用：统计中…";
+
+        long bytes;
+        try
+        {
+            bytes = await Task.Run(() =>
+            {
+                long total = 0;
+                foreach (var dir in CollectCacheDirectories())
+                {
+                    try
+                    {
+                        total += Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                            .Sum(file => new FileInfo(file).Length);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+
+                return total;
+            });
+        }
+        catch (Exception error)
+        {
+            AboutCacheText.Text = $"缓存占用：统计失败（{error.Message}）";
+            return;
+        }
+
+        AboutCacheText.Text = bytes <= 0
+            ? "缓存占用：0 KB，当前没有可清除的缓存"
+            : $"缓存占用：{FormatCacheSize(bytes)}";
+    }
 
     private void OpenDataFolder()
     {
@@ -3004,6 +3212,7 @@ public sealed partial class LibraryPage : Page
     {
         "wechat" => "微信",
         "douyin" => "抖音",
+        "telegram" => "Telegram",
         "memecub" => "MemeCub",
         _ => "QQ",
     };

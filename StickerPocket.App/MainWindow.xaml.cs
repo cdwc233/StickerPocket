@@ -25,10 +25,13 @@ public sealed partial class MainWindow : Window
         RootLayout.ActualThemeChanged += (_, _) => ApplyTitleBarColors();
         ApplyTitleBarColors();
 
-        AppWindow.Resize(new SizeInt32(1280, 860));
+        // 默认 1500×1000，屏幕不够大时收缩到工作区并居中。
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
-        var x = Math.Max(0, (area.WorkArea.Width - 1280) / 2);
-        var y = Math.Max(0, (area.WorkArea.Height - 860) / 2);
+        var width = Math.Min(1500, area.WorkArea.Width);
+        var height = Math.Min(1000, area.WorkArea.Height);
+        AppWindow.Resize(new SizeInt32(width, height));
+        var x = Math.Max(0, (area.WorkArea.Width - width) / 2);
+        var y = Math.Max(0, (area.WorkArea.Height - height) / 2);
         AppWindow.Move(new PointInt32(x, y));
     }
 

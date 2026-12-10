@@ -26,6 +26,9 @@ public sealed class AppSettings
     /// <summary>手动指定的微信目录：可以是账号目录、xwechat_files 或它的上级目录。</summary>
     public string? WeChatDirectory { get; set; }
 
+    /// <summary>手动指定的 Telegram tdata 目录；为空则自动查找标准位置与运行中的客户端。</summary>
+    public string? TelegramDirectory { get; set; }
+
     /// <summary>导入电脑 QQ 时使用的账号目录名；为空则取最近活跃的账号。</summary>
     public string? PcQqAccount { get; set; }
 

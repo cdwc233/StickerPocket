@@ -31,6 +31,12 @@
             </StackPanel>
         </Grid>
 
-        <ContentControl x:Name="PageHost" Grid.Row="1" />
+        <!-- 必须显式拉伸：ContentControl 的 HorizontalContentAlignment 默认是 Left，
+             否则页面只拿到自身内容的期望宽度，窗口放大后右侧会露出底层背景。 -->
+        <ContentControl
+            x:Name="PageHost"
+            Grid.Row="1"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch" />
     </Grid>
 </Window>

@@ -1,0 +1,12 @@
+<Window
+    x:Class="StickerPocket.Views.StickerTranscoderWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="StickerPocketTranscoder">
+
+    <!-- 该窗口永不出现在用户视野中：定位到屏幕外并移出任务栏/Alt-Tab。
+         WebView2 仍需要控件进入可视树并完成渲染，因此不能完全隐藏窗口。 -->
+    <Grid Background="Transparent">
+        <WebView2 x:Name="Browser" />
+    </Grid>
+</Window>
