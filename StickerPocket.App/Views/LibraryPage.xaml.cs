@@ -5,6 +5,7 @@ using StickerPocket.Core.Telegram;
 using StickerPocket.Core.WeChat;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -38,6 +39,11 @@ public sealed partial class LibraryPage : Page
     private string _emptyAction = "search";
     private bool _starredOnly;
     private bool _selectMode;
+    /// <summary>当前分组筛选：null = 全部，空串 = 未分组，其余为分组 Id。</summary>
+    private string? _groupFilter;
+    private bool _groupsExpanded = true;
+    private readonly Dictionary<string, NavigationViewItem> _groupNavItems = new();
+    private string _groupNavSignature = "";
     private bool _loaded;
     private bool _syncing;
     private bool _deviceRefreshing;
@@ -1027,18 +1033,16 @@ public sealed partial class LibraryPage : Page
             }
 
             HideSyncBanner();
-            var selected = await PickImportItemsAsync(source, cache.Data.Items, details, groupItems);
-            if (selected.Count == 0) return;
+            // 添加动作在对话框里完成，这里只拿到一共加了多少张。
+            var added = await PickImportItemsAsync(source, cache, details, groupItems);
+            if (added == 0) return;
 
-            ShowSyncBanner("正在将选中的表情添加到表情库…");
-            var added = await _store.AddFromCacheAsync(cache, selected);
             ClearSelection();
             _items = _store.Data.Items;
             IndexItems();
-            if (added > 0) SelectSection("library");
+            SelectSection("library");
             RefreshAll(preserveScroll: true);
-            ShowNotice(added > 0 ? $"已从{source}添加 {added} 张表情。" : "没有新的表情需要添加。",
-                added > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Informational, true);
+            ShowNotice($"已从{source}添加 {added} 张表情。", InfoBarSeverity.Success, true);
         }
         catch (OperationCanceledException)
         {
@@ -1060,11 +1064,18 @@ public sealed partial class LibraryPage : Page
         }
     }
 
-    private async Task<HashSet<string>> PickImportItemsAsync(string source, List<LibraryItem> items, List<string> details, bool groupItems)
+    /// <summary>
+    /// 导入候选选择器。主按钮不关闭对话框：先弹分组菜单，添加成功后把已入库的候选移出列表，
+    /// 用户可以接着挑剩下的继续添加。返回本次一共添加了多少张。
+    /// </summary>
+    private async Task<int> PickImportItemsAsync(string source, LibraryStore cache, List<string> details, bool groupItems)
     {
+        var items = cache.Data.Items;
         var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visible = items;
         var updating = false;
+        var totalAdded = 0;
+        var adding = false;
         var search = new AutoSuggestBox { PlaceholderText = "搜索识别文字、标签或名称…", QueryIcon = new SymbolIcon(Symbol.Find) };
         var tags = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, DisplayMemberPath = nameof(TagOption.Display) };
         var tagOptions = items.SelectMany(item => item.Tags).Distinct().OrderBy(tag => tag, StringComparer.CurrentCulture)
@@ -1097,7 +1108,28 @@ public sealed partial class LibraryPage : Page
         filters.Children.Add(search);
         filters.Children.Add(tags);
         filters.Children.Add(actions);
+        // 分组名缓存：刷新数量时只改 Header，不重建 tab，避免丢失当前分类的选中状态。
+        var packNames = new Dictionary<string, string>(StringComparer.Ordinal);
         TabView? groups = null;
+
+        void RefreshTabHeaders()
+        {
+            if (groups == null || groups.TabItems.Count == 0) return;
+            ((TabViewItem)groups.TabItems[0]).Header = $"全部 ({items.Count})";
+            if (groups.TabItems.Count > 1)
+            {
+                ((TabViewItem)groups.TabItems[1]).Header =
+                    $"我的收藏 ({items.Count(item => item.PhoneImportGroups.ContainsKey(""))})";
+            }
+            for (var i = 2; i < groups.TabItems.Count; i++)
+            {
+                var tab = (TabViewItem)groups.TabItems[i];
+                var key = tab.Tag as string ?? "";
+                var name = packNames.TryGetValue(key, out var cached) ? cached : key;
+                tab.Header = $"{name} ({items.Count(item => item.PhoneImportGroups.ContainsKey(key))})";
+            }
+        }
+
         if (groupItems)
         {
             groups = new TabView
@@ -1119,7 +1151,9 @@ public sealed partial class LibraryPage : Page
                 .GroupBy(group => group.Key).OrderBy(group => group.First().Value, StringComparer.CurrentCulture);
             foreach (var pack in packs)
             {
-                var label = $"{pack.First().Value} ({pack.Count()})";
+                var name = pack.First().Value;
+                var label = $"{name} ({pack.Count()})";
+                packNames[pack.Key] = name;
                 var tab = new TabViewItem { Header = label, Tag = pack.Key, IsClosable = false };
                 ToolTipService.SetToolTip(tab, $"{label} · 套装 {pack.Key}");
                 groups.TabItems.Add(tab);
@@ -1135,6 +1169,77 @@ public sealed partial class LibraryPage : Page
         preview.Children.Add(grid);
         preview.Children.Add(empty);
 
+        // 「添加到」做成 SplitButton：点主体直接用当前目标分组添加，点右侧箭头才展开分组列表。
+        string? targetGroupId = null;
+        var targetLabel = new TextBlock
+        {
+            Text = "未分组",
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0.75,
+        };
+        var addLabel = new TextBlock { Text = "添加到", VerticalAlignment = VerticalAlignment.Center };
+        var addContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        addContent.Children.Add(addLabel);
+        addContent.Children.Add(targetLabel);
+        var addButton = new SplitButton
+        {
+            Content = addContent,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 220,
+            IsEnabled = false,
+        };
+
+        // 「完成」也放进内容区，和「添加到」同一行靠底 —— ContentDialog 自带的按钮区
+        // 只能放标准按钮，且底部内边距会把内容顶上去，留出一条空白。
+        var doneButton = new Button
+        {
+            Content = "完成",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 120,
+        };
+        if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var accentStyle)
+            && accentStyle is Style accentButtonStyle)
+        {
+            doneButton.Style = accentButtonStyle;
+        }
+
+        var actionBar = new Grid { Margin = new Thickness(0, 12, 0, 0), ColumnSpacing = 12 };
+        actionBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(addButton, 0);
+        Grid.SetColumn(doneButton, 1);
+        actionBar.Children.Add(addButton);
+        actionBar.Children.Add(doneButton);
+
+        MenuFlyoutItem MakeGroupItem(string? id, string name)
+        {
+            var entry = new MenuFlyoutItem { Text = name };
+            if (string.Equals(id ?? "", targetGroupId ?? "", StringComparison.Ordinal))
+            {
+                entry.Icon = new FontIcon { Glyph = "\uE73E" };
+            }
+            entry.Click += async (_, _) =>
+            {
+                targetGroupId = id;
+                targetLabel.Text = name;
+                await AddSelectedAsync(id, name);
+            };
+            return entry;
+        }
+
+        void RebuildGroupMenu()
+        {
+            var menu = new MenuFlyout();
+            menu.Items.Add(MakeGroupItem(null, "未分组"));
+            foreach (var group in _store.Data.Groups)
+            {
+                menu.Items.Add(MakeGroupItem(group.Id, group.Name));
+            }
+            addButton.Flyout = menu;
+        }
+
         // 只保留一处滚动：列表自己滚。
         // 之前是「ContentDialog 模板里的 ContentScrollViewer + 外层 ScrollViewer + 固定高度的 GridView」
         // 三层叠在一起，右侧出现的滚动条对应的其实是外层（可滚动范围只有几十像素），
@@ -1142,33 +1247,35 @@ public sealed partial class LibraryPage : Page
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(content, 0);
         Grid.SetRow(preview, 1);
+        Grid.SetRow(actionBar, 2);
         body.Children.Add(content);
         body.Children.Add(preview);
+        body.Children.Add(actionBar);
 
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             Title = $"添加表情 · {source}",
             Content = body,
-            PrimaryButtonText = "添加到表情库",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close,
+            DefaultButton = ContentDialogButton.None,
         };
+        doneButton.Click += (_, _) => dialog.Hide();
         var root = XamlRoot;
         dialog.Resources["ContentDialogMinWidth"] = 0d;
-        dialog.Resources["ContentDialogMaxWidth"] = 1120d;
-        dialog.Resources["ContentDialogMaxHeight"] = 760d;
+        // 默认上限是 548，这里放宽到接近窗口宽：右侧那条空隙就是被这个上限截出来的。
+        dialog.Resources["ContentDialogMaxWidth"] = 1440d;
+        dialog.Resources["ContentDialogMaxHeight"] = 820d;
 
         void UpdateDialogSize()
         {
             var size = root.Size;
-            var width = Math.Clamp(size.Width - 48, 1, 1120);
+            var width = Math.Clamp(size.Width - 32, 1, 1440);
             body.Width = Math.Max(1, width - 52);
-            // 高度留足标题与按钮的空间，避免 ContentDialog 自身的 ContentScrollViewer 也出现滚动条
-            // （否则又变回两条滚动条，右侧那条会盖住列表的滚动条）。
-            body.Height = Math.Clamp(size.Height - 176, 320, 600);
+            // 底部按钮区已经挪进内容区，这里不再为它预留高度，让操作栏真正贴底。
+            body.Height = Math.Clamp(size.Height - 132, 320, 700);
             var compact = width < 700;
             filters.ColumnDefinitions[1].Width = new GridLength(compact ? 1 : 180, compact ? GridUnitType.Star : GridUnitType.Pixel);
             Grid.SetColumnSpan(search, compact ? 3 : 1);
@@ -1185,7 +1292,7 @@ public sealed partial class LibraryPage : Page
         {
             var hidden = selected.Count - visible.Count(item => selected.Contains(item.Id));
             count.Text = $"显示 {visible.Count} / {items.Count} 张 · 已选 {selected.Count} 张" + (hidden > 0 ? $"（{hidden} 张不在当前筛选结果）" : "");
-            dialog.IsPrimaryButtonEnabled = selected.Count > 0;
+            addButton.IsEnabled = selected.Count > 0;
             selectVisible.IsEnabled = visible.Any(item => !selected.Contains(item.Id));
             clear.IsEnabled = selected.Count > 0;
         }
@@ -1228,13 +1335,57 @@ public sealed partial class LibraryPage : Page
             selected.Clear();
             RefreshCandidates();
         };
+
+        async Task AddSelectedAsync(string? groupId, string groupLabel)
+        {
+            if (adding || selected.Count == 0) return;
+            adding = true;
+            addButton.IsEnabled = false;
+            try
+            {
+                var picked = selected.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var added = await _store.AddFromCacheAsync(cache, picked, groupId);
+                if (added == 0)
+                {
+                    ShowNotice("选中的表情已经在库里了", InfoBarSeverity.Informational, true);
+                    return;
+                }
+
+                totalAdded += added;
+                // 已入库的从候选池移走，列表里只剩还没添加的，方便继续挑。
+                var known = _store.Data.Items.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                items.RemoveAll(item => known.Contains(item.Id));
+                selected.Clear();
+                _items = _store.Data.Items;
+                IndexItems();
+
+                RefreshTabHeaders();
+                RefreshCandidates();
+                ShowNotice(
+                    items.Count == 0
+                        ? $"已把 {added} 张添加到「{groupLabel}」，候选已全部处理完"
+                        : $"已把 {added} 张添加到「{groupLabel}」，可以继续选择",
+                    InfoBarSeverity.Success, true);
+            }
+            finally
+            {
+                adding = false;
+                addButton.IsEnabled = selected.Count > 0;
+                RebuildGroupMenu();
+            }
+        }
+
+        // 点主体：直接用当前目标分组添加；点右侧箭头：展开分组列表换目标（选中即添加）。
+        addButton.Click += async (_, _) => await AddSelectedAsync(targetGroupId, targetLabel.Text);
+        RebuildGroupMenu();
+
         UpdateDialogSize();
         RefreshCandidates();
         root.Changed += OnDialogRootChanged;
         try
         {
-            var result = await dialog.ShowAsync();
-            return result == ContentDialogResult.Primary ? selected : new HashSet<string>();
+            await dialog.ShowAsync();
+            return totalAdded;
         }
         finally
         {
@@ -1287,8 +1438,7 @@ public sealed partial class LibraryPage : Page
     }
 
     private void IndexItems()
-    {
-        _byId.Clear();
+    {        _byId.Clear();
         foreach (var item in _items)
         {
             if (!string.IsNullOrEmpty(item.Id))
@@ -1303,9 +1453,18 @@ public sealed partial class LibraryPage : Page
         return _starredOnly ? _items.Where((item) => item.Starred).ToList() : _items;
     }
 
-    private List<LibraryItem> SourceScope()
+    /// <summary>按侧边栏选中的分组收窄范围；未选分组时保持全部。</summary>
+    private List<LibraryItem> GroupScope()
     {
         var items = StarScope();
+        if (_groupFilter == null) return items;
+        var groupId = _groupFilter;
+        return items.Where((item) => string.Equals(item.GroupId ?? "", groupId, StringComparison.Ordinal)).ToList();
+    }
+
+    private List<LibraryItem> SourceScope()
+    {
+        var items = GroupScope();
         if (_sourceFilter == "all") return items;
         return _sourceFilter switch
         {
@@ -1339,6 +1498,7 @@ public sealed partial class LibraryPage : Page
     private void RefreshAll(bool preserveScroll = false)
     {
         UpdateSummary();
+        UpdateGroupNavItems();
         UpdateFilterButtons();
         UpdateLibraryHeader();
         UpdateTagOptions();
@@ -1355,9 +1515,235 @@ public sealed partial class LibraryPage : Page
         StatUpdatedText.Text = updatedText;
     }
 
+    /// <summary>
+    /// 重建侧边栏的分组项：始终有「未分组」打底，自建分组按创建顺序排在后面。
+    /// 分组和数量都没变时只同步展开状态，避免每次筛选都重建导航项。
+    /// </summary>
+    private void UpdateGroupNavItems()
+    {
+        var entries = new List<(string Tag, string Text)>
+        {
+            ("group:", $"未分组（{_store.CountInGroup("")}）"),
+        };
+        entries.AddRange(_store.Data.Groups.Select((group) =>
+            ($"group:{group.Id}", $"{group.Name}（{_store.CountInGroup(group.Id)}）")));
+
+        var signature = string.Join("\u001f", entries.Select((entry) => entry.Tag + "\u001e" + entry.Text));
+        if (string.Equals(signature, _groupNavSignature, StringComparison.Ordinal))
+        {
+            ApplyGroupExpanded();
+            return;
+        }
+        _groupNavSignature = signature;
+
+        var selectedTag = (NavView.SelectedItem as NavigationViewItem)?.Tag as string;
+
+        foreach (var old in _groupNavItems.Values)
+        {
+            NavView.MenuItems.Remove(old);
+        }
+        _groupNavItems.Clear();
+
+        var anchor = NavView.MenuItems.IndexOf(LibraryNavItem);
+        var index = anchor < 0 ? NavView.MenuItems.Count : anchor + 1;
+        foreach (var (tag, text) in entries)
+        {
+            // 不带图标：分组靠缩进表达层级，左缘与「表情库」的文字对齐。
+            var item = new NavigationViewItem
+            {
+                Tag = tag,
+                Content = text,
+                Margin = new Thickness(32, 0, 0, 0),
+            };
+
+            var groupId = tag["group:".Length..];
+            var deleteItem = new MenuFlyoutItem
+            {
+                Text = "删除分组",
+                Tag = groupId,
+                // 「未分组」是内置兜底分组，不提供删除。
+                IsEnabled = groupId.Length > 0,
+            };
+            // 与表情卡片的「删除」保持同一套危险色。
+            if (Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var critical)
+                && critical is Brush criticalBrush)
+            {
+                deleteItem.Foreground = criticalBrush;
+            }
+            deleteItem.Click += OnDeleteGroupClick;
+            var menu = new MenuFlyout();
+            menu.Items.Add(deleteItem);
+            item.ContextFlyout = menu;
+
+            NavView.MenuItems.Insert(index++, item);
+            _groupNavItems[tag] = item;
+        }
+
+        ApplyGroupExpanded();
+
+        if (selectedTag != null && _groupNavItems.TryGetValue(selectedTag, out var selected))
+        {
+            NavView.SelectedItem = selected;
+        }
+        else if (selectedTag != null && selectedTag.StartsWith("group:", StringComparison.Ordinal))
+        {
+            // 选中的分组已经不在了，退回全部表情。
+            SelectSection("library");
+        }
+    }
+
+    private void ApplyGroupExpanded()
+    {
+        foreach (var item in _groupNavItems.Values)
+        {
+            item.Visibility = _groupsExpanded ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        GroupExpandGlyph.Glyph = _groupsExpanded ? "\uE70E" : "\uE70D";
+        ToolTipService.SetToolTip(GroupExpandButton, _groupsExpanded ? "收起分组" : "展开分组");
+    }
+
+    private void OnToggleGroupsClick(object sender, RoutedEventArgs e)
+    {
+        _groupsExpanded = !_groupsExpanded;
+        ApplyGroupExpanded();
+
+        // 收起时看不到分组项，先把视图退回全部表情，免得停在一个不可见的选中项上。
+        if (!_groupsExpanded && _groupFilter != null)
+        {
+            SelectSection("library");
+        }
+    }
+
+    private async void OnCreateGroupClick(object sender, RoutedEventArgs e)
+    {
+        var input = new TextBox
+        {
+            PlaceholderText = "例如：猫猫、工作用、沙雕图",
+            MaxLength = 24,
+        };
+        var hint = new TextBlock
+        {
+            FontSize = 12,
+            Visibility = Visibility.Collapsed,
+        };
+        if (Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var critical) && critical is Brush brush)
+        {
+            hint.Foreground = brush;
+        }
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(new TextBlock { Text = "分组名称", FontSize = 12 });
+        body.Children.Add(input);
+        body.Children.Add(hint);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "新建分组",
+            Content = body,
+            PrimaryButtonText = "创建",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        // 名称不合法时不关对话框，就地提示。
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            var name = (input.Text ?? "").Trim();
+            if (name.Length == 0)
+            {
+                args.Cancel = true;
+                hint.Text = "请输入分组名称";
+                hint.Visibility = Visibility.Visible;
+                return;
+            }
+
+            if (_store.Data.Groups.Any((group) => string.Equals(group.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                args.Cancel = true;
+                hint.Text = "已有同名分组";
+                hint.Visibility = Visibility.Visible;
+            }
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var created = await _store.CreateGroupAsync(input.Text ?? "");
+        if (created == null)
+        {
+            ShowNotice("新建分组失败，请换一个名称重试", InfoBarSeverity.Warning, true);
+            return;
+        }
+
+        _groupsExpanded = true;
+        UpdateGroupNavItems();
+        ShowNotice($"已创建分组「{created.Name}」", InfoBarSeverity.Success, true);
+    }
+
+    private async void OnDeleteGroupClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string groupId || groupId.Length == 0) return;
+
+        var group = _store.Data.Groups.FirstOrDefault((candidate) => candidate.Id == groupId);
+        if (group == null) return;
+
+        // 分组里还有表情就不允许删，避免表情变成找不到归属的孤儿数据。
+        var count = _store.CountInGroup(groupId);
+        if (count > 0)
+        {
+            var blocked = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "无法删除分组",
+                Content = new TextBlock
+                {
+                    Text = $"「{group.Name}」里还有 {count} 张表情。先把它们移动到其他分组或「未分组」，再删除这个分组。",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                CloseButtonText = "知道了",
+            };
+            await blocked.ShowAsync();
+            return;
+        }
+
+        var confirm = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = $"删除分组「{group.Name}」？",
+            Content = new TextBlock
+            {
+                Text = "只删除分组本身，不影响任何表情。",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+
+        if (!await _store.DeleteGroupAsync(groupId))
+        {
+            ShowNotice("删除分组失败，该分组里可能还有表情", InfoBarSeverity.Warning, true);
+            return;
+        }
+
+        if (_groupFilter == groupId)
+        {
+            // 正在看这个分组，先退回全部，再刷新（SelectSection 内部会重建）。
+            _groupFilter = null;
+            SelectSection("library");
+        }
+        else
+        {
+            RefreshAll();
+        }
+
+        ShowNotice($"已删除分组「{group.Name}」", InfoBarSeverity.Success, true);
+    }
+
     private void UpdateFilterButtons()
     {
-        var scope = StarScope();
+        var scope = GroupScope();
         var wechat = scope.Count((item) => item.IsWechat);
         var qq = scope.Count(item => item.Source == "favorite");
         var douyin = scope.Count(item => item.Source == "douyin");
@@ -1395,17 +1781,30 @@ public sealed partial class LibraryPage : Page
 
     private void UpdateLibraryHeader()
     {
+        var groupName = GroupDisplayName();
+        LibraryTitleText.Text = groupName == null ? "表情库" : $"表情库 · {groupName}";
+
         ExportAllButton.IsEnabled = BaseItems().Count > 0;
-        ExportAllButton.Content = _starredOnly
-            ? "导出标记"
-            : _sourceFilter switch
-            {
-                "wechat" => "导出微信",
-                "qq" => "导出 QQ",
-                "douyin" => "导出抖音",
-                _ => "导出全部",
-            };
+        ExportAllButton.Content = groupName != null && !_starredOnly && _sourceFilter == "all"
+            ? "导出分组"
+            : _starredOnly
+                ? "导出标记"
+                : _sourceFilter switch
+                {
+                    "wechat" => "导出微信",
+                    "qq" => "导出 QQ",
+                    "douyin" => "导出抖音",
+                    _ => "导出全部",
+                };
         SelectButton.Content = _selectMode ? "取消选择" : "选择";
+    }
+
+    /// <summary>当前分组名；未按分组筛选时返回 null。</summary>
+    private string? GroupDisplayName()
+    {
+        if (_groupFilter == null) return null;
+        if (_groupFilter.Length == 0) return "未分组";
+        return _store.Data.Groups.FirstOrDefault((group) => group.Id == _groupFilter)?.Name;
     }
 
     private void UpdateGrid(bool preserveScroll = false)
@@ -1445,12 +1844,27 @@ public sealed partial class LibraryPage : Page
 
     private void UpdateEmptyState()
     {
+        EmptyText.Visibility = Visibility.Visible;
         if (_items.Count == 0)
         {
             EmptyTitle.Text = "表情库还是空的";
             EmptyText.Text = "先到「导入」标签同步手机 QQ、读取电脑 QQ、微信或抖音表情。";
             EmptyActionButton.Content = "去导入";
             _emptyAction = "import";
+            return;
+        }
+
+        if (_groupFilter != null && GroupScope().Count == 0)
+        {
+            var groupName = GroupDisplayName() ?? "这个分组";
+            EmptyTitle.Text = _groupFilter.Length == 0
+                ? "未分组里还没有表情"
+                : $"「{groupName}」里还没有表情";
+            var hint = _starredOnly ? "这个分组里没有标记过的表情，可以取消「只看标记」再看。" : "";
+            EmptyText.Text = hint;
+            EmptyText.Visibility = hint.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyActionButton.Content = "查看全部";
+            _emptyAction = "group";
             return;
         }
 
@@ -1514,6 +1928,7 @@ public sealed partial class LibraryPage : Page
         SelectionText.Text = $"已选择 {_selected.Count} 张";
         ExportSelectedButton.IsEnabled = _selected.Count > 0;
         DeleteSelectedButton.IsEnabled = _selected.Count > 0;
+        MoveSelectedButton.IsEnabled = _selected.Count > 0;
         var items = FilteredItems();
         var allSelected = items.Count > 0 && items.All((item) => _selected.Contains(item.Id));
         SelectAllButton.Content = allSelected ? "取消全选" : "全选";
@@ -1712,11 +2127,6 @@ public sealed partial class LibraryPage : Page
         SetSelectMode(!_selectMode);
     }
 
-    private void OnExitSelectModeClick(object sender, RoutedEventArgs e)
-    {
-        SetSelectMode(false);
-    }
-
     private void OnClearSelectionClick(object sender, RoutedEventArgs e)
     {
         ClearSelection();
@@ -1831,6 +2241,9 @@ public sealed partial class LibraryPage : Page
             case "tag":
                 _tagFilter = "";
                 break;
+            case "group":
+                SelectSection("library");
+                return;
             default:
                 _query = "";
                 SearchBox.Text = "";
@@ -1977,7 +2390,20 @@ public sealed partial class LibraryPage : Page
 
     private void ShowSection(string tag)
     {
-        CurrentSection = tag;
+        // 分组项挂的是 "group:<id>"，视图仍然是表情库，只是范围收窄到该分组。
+        if (tag.StartsWith("group:", StringComparison.Ordinal))
+        {
+            _groupFilter = tag["group:".Length..];
+            tag = "library";
+        }
+        else if (tag == "library")
+        {
+            _groupFilter = null;
+        }
+
+        CurrentSection = tag == "library" && _groupFilter != null
+            ? $"group:{_groupFilter}"
+            : tag;
         ImportView.Visibility = tag == "import" ? Visibility.Visible : Visibility.Collapsed;
         LibraryView.Visibility = tag == "library" ? Visibility.Visible : Visibility.Collapsed;
         OnlineView.Visibility = tag == "online" ? Visibility.Visible : Visibility.Collapsed;
@@ -1994,6 +2420,12 @@ public sealed partial class LibraryPage : Page
         {
             // 每次进入关于页都重算，缓存被导入或清除后数字才准确。
             _ = RefreshCacheSizeAsync();
+        }
+
+        // 切换分组只是收窄范围，视图共用，需要重算列表与各类计数。
+        if (tag == "library" && _loaded)
+        {
+            RefreshAll();
         }
     }
 
@@ -2019,6 +2451,81 @@ public sealed partial class LibraryPage : Page
             .Cast<LibraryItem>()
             .ToList();
         await ExportAsync(items, "表情");
+    }
+
+    private async void OnMoveToGroupMenuClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string id) return;
+        if (!_byId.TryGetValue(id, out var item)) return;
+        await MoveToGroupAsync(new List<LibraryItem> { item });
+    }
+
+    private async void OnMoveSelectedClick(object sender, RoutedEventArgs e)
+    {
+        var items = _selected
+            .Select((id) => _byId.TryGetValue(id, out var item) ? item : null)
+            .Where((item) => item != null)
+            .Cast<LibraryItem>()
+            .ToList();
+        await MoveToGroupAsync(items);
+    }
+
+    /// <summary>弹出分组选择框，把表情移过去；选「未分组」等于从当前分组移出。</summary>
+    private async Task MoveToGroupAsync(IReadOnlyList<LibraryItem> items)
+    {
+        if (items.Count == 0) return;
+
+        if (_store.Data.Groups.Count == 0)
+        {
+            ShowNotice("还没有自建分组，先点侧边栏「表情库」右侧的按钮新建一个", InfoBarSeverity.Informational, true);
+            return;
+        }
+
+        var options = new List<TagOption> { new("", "未分组") };
+        options.AddRange(_store.Data.Groups.Select((group) => new TagOption(group.Id, group.Name)));
+
+        var picker = new ComboBox
+        {
+            ItemsSource = options,
+            DisplayMemberPath = "Display",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var current = options.FirstOrDefault((option) => option.Tag == (items[0].GroupId ?? ""));
+        picker.SelectedItem = current ?? options[0];
+
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new TextBlock
+        {
+            Text = items.Count == 1
+                ? $"把「{items[0].Name}」移动到："
+                : $"把选中的 {items.Count} 张表情移动到：",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        body.Children.Add(picker);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "移动到分组",
+            Content = body,
+            PrimaryButtonText = "移动",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (picker.SelectedItem is not TagOption target) return;
+
+        var moved = await _store.MoveToGroupAsync(items.Select((item) => item.Id), target.Tag);
+        if (moved == 0)
+        {
+            ShowNotice("这些表情已经在该分组里了", InfoBarSeverity.Informational, true);
+            return;
+        }
+
+        _selected.Clear();
+        RefreshAll();
+        ShowNotice($"已把 {moved} 张表情移到「{target.Display}」", InfoBarSeverity.Success, true);
     }
 
     private async Task ExportAsync(List<LibraryItem> items, string label)

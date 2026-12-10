@@ -14,6 +14,18 @@ public sealed class LibraryData
     public DateTimeOffset? UpdatedAt { get; set; }
 
     public List<LibraryItem> Items { get; set; } = new();
+
+    /// <summary>用户自建的表情分组；没有分组的表情归入「未分组」。</summary>
+    public List<StickerGroup> Groups { get; set; } = new();
+}
+
+public sealed class StickerGroup
+{
+    public string Id { get; set; } = "";
+
+    public string Name { get; set; } = "";
+
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public sealed class LibraryItem : INotifyPropertyChanged
@@ -39,6 +51,9 @@ public sealed class LibraryItem : INotifyPropertyChanged
     public string Source { get; set; } = "";
 
     public string? PackId { get; set; }
+
+    /// <summary>所属分组 Id；为空表示「未分组」，也是新导入表情的默认归属。</summary>
+    public string? GroupId { get; set; }
 
     [JsonIgnore]
     internal Dictionary<string, string> PhoneImportGroups { get; } = new();

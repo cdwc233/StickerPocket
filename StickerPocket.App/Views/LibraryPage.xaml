@@ -61,10 +61,52 @@
                         <FontIcon Glyph="&#xE896;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="表情库" Tag="library">
+                <NavigationViewItem
+                    x:Name="LibraryNavItem"
+                    HorizontalContentAlignment="Stretch"
+                    Tag="library">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8A9;" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.Content>
+                        <!-- 负右边距抵消导航项模板自带的右侧留白，让按钮贴住条目右缘。 -->
+                        <Grid Margin="0,0,-16,0" ColumnSpacing="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock VerticalAlignment="Center" Text="表情库" />
+                            <Button
+                                Grid.Column="1"
+                                Width="24"
+                                Height="24"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Click="OnCreateGroupClick"
+                                ToolTipService.ToolTip="新建分组">
+                                <FontIcon FontSize="14" Glyph="&#xE8F4;" />
+                            </Button>
+                            <Button
+                                x:Name="GroupExpandButton"
+                                Grid.Column="2"
+                                Width="24"
+                                Height="24"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Click="OnToggleGroupsClick"
+                                ToolTipService.ToolTip="收起分组">
+                                <FontIcon
+                                    x:Name="GroupExpandGlyph"
+                                    FontSize="12"
+                                    Glyph="&#xE70E;" />
+                            </Button>
+                        </Grid>
+                    </NavigationViewItem.Content>
                 </NavigationViewItem>
                 <NavigationViewItem Content="在线搜索" Tag="online">
                     <NavigationViewItem.Icon>
@@ -378,6 +420,7 @@
                                         Orientation="Horizontal"
                                         Spacing="12">
                                         <TextBlock
+                                            x:Name="LibraryTitleText"
                                             FontSize="21"
                                             FontWeight="SemiBold"
                                             Text="表情库" />
@@ -469,6 +512,10 @@
                                                                 Text="复制" />
                                                             <MenuFlyoutSeparator />
                                                             <MenuFlyoutItem
+                                                                Click="OnMoveToGroupMenuClick"
+                                                                Tag="{x:Bind Id}"
+                                                                Text="移动到…" />
+                                                            <MenuFlyoutItem
                                                                 Click="OnEditTagsMenuClick"
                                                                 Tag="{x:Bind Id}"
                                                                 Text="编辑标签" />
@@ -495,10 +542,17 @@
                                                             <RowDefinition Height="*" />
                                                             <RowDefinition Height="Auto" />
                                                         </Grid.RowDefinitions>
-                                                        <Image
+                                                        <!-- 用 ImageBrush 填充 Border：Image 本身没有圆角属性，
+                                                             而 Border 的 CornerRadius 会裁剪背景画刷。圆角取 8，与卡片内的按钮一致。 -->
+                                                        <Border
                                                             Margin="6,6,6,2"
-                                                            Source="{x:Bind Thumbnail}"
-                                                            Stretch="Uniform" />
+                                                            CornerRadius="8">
+                                                            <Border.Background>
+                                                                <ImageBrush
+                                                                    ImageSource="{x:Bind Thumbnail}"
+                                                                    Stretch="Uniform" />
+                                                            </Border.Background>
+                                                        </Border>
                                                         <Button
                                                             Grid.Row="0"
                                                             Width="28"
@@ -507,7 +561,7 @@
                                                             Padding="0"
                                                             HorizontalAlignment="Left"
                                                             VerticalAlignment="Bottom"
-                                                            Background="#B3000000"
+                                                            Background="Transparent"
                                                             BorderThickness="0"
                                                             Click="OnCopyClick"
                                                             CornerRadius="8"
@@ -555,10 +609,12 @@
                                                                 TextTrimming="CharacterEllipsis" />
                                                         </Grid>
                                                     </Grid>
+                                                    <!-- 距卡片背景边缘 4px（卡片背景本身内缩 6px），与左下角复制按钮同档；
+                                                         圆角 8 与图片、复制按钮统一，方块直角不会盖住卡片圆角。 -->
                                                     <Button
                                                         Width="32"
                                                         Height="32"
-                                                        Margin="0,6,6,0"
+                                                        Margin="0,10,10,0"
                                                         Padding="0"
                                                         HorizontalAlignment="Right"
                                                         VerticalAlignment="Top"
@@ -566,6 +622,7 @@
                                                         BorderThickness="0"
                                                         Click="OnStarClick"
                                                         Content="{x:Bind StarGlyph, Mode=OneWay}"
+                                                        CornerRadius="8"
                                                         FontSize="18"
                                                         Foreground="#F59E0B"
                                                         Tag="{x:Bind Id}"
@@ -650,6 +707,11 @@
                                             <Button x:Name="SelectAllButton" Click="OnSelectAllClick" Content="全选" />
                                             <Button x:Name="ClearSelectionButton" Click="OnClearSelectionClick" Content="清空" />
                                             <Button
+                                                x:Name="MoveSelectedButton"
+                                                Click="OnMoveSelectedClick"
+                                                Content="移动到…"
+                                                IsEnabled="False" />
+                                            <Button
                                                 x:Name="ExportSelectedButton"
                                                 Click="OnExportSelectedClick"
                                                 Content="导出 ZIP"
@@ -661,7 +723,6 @@
                                                 Content="删除"
                                                 Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                                 IsEnabled="False" />
-                                            <Button Click="OnExitSelectModeClick" Content="完成" />
                                         </StackPanel>
                                     </Border>
                                 </Grid>

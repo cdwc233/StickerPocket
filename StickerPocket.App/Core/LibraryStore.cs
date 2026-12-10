@@ -42,6 +42,7 @@ public sealed class LibraryStore
             await using var stream = File.OpenRead(LibraryFile);
             Data = await JsonSerializer.DeserializeAsync<LibraryData>(stream, JsonOptions) ?? new LibraryData();
             Data.Items ??= new List<LibraryItem>();
+            Data.Groups ??= new List<StickerGroup>();
         }
         catch (Exception error)
         {
@@ -81,7 +82,7 @@ public sealed class LibraryStore
         File.Move(temp, LibraryFile, true);
     }
 
-    public async Task<int> AddFromCacheAsync(LibraryStore cache, IReadOnlySet<string> selected)
+    public async Task<int> AddFromCacheAsync(LibraryStore cache, IReadOnlySet<string> selected, string? groupId = null)
     {
         await _saveGate.WaitAsync();
         var created = new List<string>();
@@ -110,6 +111,7 @@ public sealed class LibraryStore
                 var copy = JsonSerializer.Deserialize<LibraryItem>(JsonSerializer.SerializeToUtf8Bytes(item, JsonOptions), JsonOptions)!;
                 copy.FilePath = target;
                 copy.AddedAt = DateTimeOffset.UtcNow;
+                copy.GroupId = string.IsNullOrEmpty(groupId) ? null : groupId;
                 added.Add(copy);
             }
 
@@ -119,6 +121,7 @@ public sealed class LibraryStore
                 Version = Data.Version,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 Items = added.Concat(Data.Items).ToList(),
+                Groups = Data.Groups,
             };
             await WriteAsync(next);
             Data = next;
@@ -143,6 +146,69 @@ public sealed class LibraryStore
     public LibraryItem? Get(string id)
     {
         return Data.Items.Find((item) => item.Id == id);
+    }
+
+    /// <summary>新建分组；名称重复或为空时返回 null。</summary>
+    public async Task<StickerGroup?> CreateGroupAsync(string name)
+    {
+        var trimmed = (name ?? "").Trim();
+        if (trimmed.Length == 0) return null;
+        if (Data.Groups.Any((group) => string.Equals(group.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var group = new StickerGroup
+        {
+            Id = "g-" + Guid.NewGuid().ToString("N"),
+            Name = trimmed,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        Data.Groups.Add(group);
+        await SaveAsync();
+        return group;
+    }
+
+    public int CountInGroup(string? groupId)
+    {
+        return Data.Items.Count((item) => string.Equals(item.GroupId ?? "", groupId ?? "", StringComparison.Ordinal));
+    }
+
+    /// <summary>删除分组；「未分组」或分组里还有表情时返回 false，不做任何改动。</summary>
+    public async Task<bool> DeleteGroupAsync(string groupId)
+    {
+        if (string.IsNullOrEmpty(groupId)) return false;
+        var group = Data.Groups.FirstOrDefault((candidate) => candidate.Id == groupId);
+        if (group == null) return false;
+        if (CountInGroup(groupId) > 0) return false;
+
+        Data.Groups.Remove(group);
+        await SaveAsync();
+        return true;
+    }
+
+    /// <summary>把指定表情移到某个分组；groupId 为空表示移回「未分组」。返回实际改动的条数。</summary>
+    public async Task<int> MoveToGroupAsync(IEnumerable<string> ids, string? groupId)
+    {
+        var targets = new HashSet<string>(ids, StringComparer.Ordinal);
+        if (targets.Count == 0) return 0;
+
+        var normalized = string.IsNullOrEmpty(groupId) ? null : groupId;
+        var moved = 0;
+        foreach (var item in Data.Items)
+        {
+            if (!targets.Contains(item.Id)) continue;
+            if (string.Equals(item.GroupId, normalized, StringComparison.Ordinal)) continue;
+            item.GroupId = normalized;
+            moved++;
+        }
+
+        if (moved > 0)
+        {
+            await SaveAsync();
+        }
+
+        return moved;
     }
 
     public async Task<bool?> ToggleStarAsync(string id)
