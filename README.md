@@ -16,7 +16,7 @@ StickerPocket 是一款 Windows 本地表情管理工具，可将 QQ、微信收
 
 ## 使用
 
-从 Releases 下载 Windows x64 免安装压缩包，解压到可写目录后运行 `StickerPocket.App.exe`。界面目前为中文，Windows 组件资源保留中文和英文。
+从 [Releases](https://github.com/cdwc233/StickerPocket/releases/latest) 下载 Windows x64 免安装压缩包，解压到可写目录后运行 `StickerPocket.App.exe`。界面目前为中文，Windows 组件资源保留中文和英文。
 
 运行需要 Windows x64 和 .NET 10 运行时。导入手机 QQ 表情需要 Android ADB；部分微信动态表情的导入需要 Python 和本机微信环境；抖音导入使用应用内置浏览器（WebView2 运行时，Windows 11 已自带），首次需扫码登录。Telegram 导入只读本机 Telegram Desktop 的 tdata 缓存，需已在该客户端登录；只导入已缓存到本机的静态 WebP 原图，动画与视频贴纸暂不支持。首次使用请按应用中的提示配置。
 
