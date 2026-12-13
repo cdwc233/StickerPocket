@@ -384,6 +384,12 @@
                                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                         Text="读取本机 Telegram 桌面版「已缓存」的贴纸包。"
                                                         TextWrapping="Wrap" />
+                                                    <TextBlock
+                                                        x:Name="TelegramAccountHint"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                        TextWrapping="Wrap"
+                                                        Visibility="Collapsed" />
                                                 </StackPanel>
 
                                                 <Button
@@ -1041,6 +1047,12 @@
                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                             Text="默认自动探测。找不到时可手动指定：「tdata」目录（含 key_datas）或它的上级目录（如 …\Telegram Desktop）。"
                                                             TextWrapping="Wrap" />
+                                                        <ComboBox
+                                                            x:Name="TelegramAccountBox"
+                                                            HorizontalAlignment="Stretch"
+                                                            DisplayMemberPath="Display"
+                                                            PlaceholderText="未找到账号"
+                                                            SelectionChanged="OnTelegramAccountChanged" />
                                                         <TextBlock
                                                             x:Name="TelegramSourcePath"
                                                             FontSize="12"

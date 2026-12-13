@@ -375,6 +375,7 @@ public sealed partial class LibraryPage : Page
 
     private List<PcQqSource> _qqSources = new();
     private List<WeChatAccount> _wechatAccounts = new();
+    private List<TelegramAccount> _telegramAccounts = new();
     private TelegramSourceProbe? _telegramProbe;
     private bool _sourceUiUpdating;
 
@@ -396,9 +397,15 @@ public sealed partial class LibraryPage : Page
     {
         var settings = ((App)Application.Current).Settings;
         TelegramSourceProbe? probe = null;
+        var accounts = new List<TelegramAccount>();
         try
         {
-            probe = await Task.Run(() => _telegramService.Find(settings.TelegramDirectory));
+            var directory = settings.TelegramDirectory;
+            probe = await Task.Run(() => _telegramService.Find(directory));
+            if (probe != null)
+            {
+                accounts = await Task.Run(() => TelegramTdata.FindAccounts(directory));
+            }
         }
         catch
         {
@@ -406,13 +413,95 @@ public sealed partial class LibraryPage : Page
         }
 
         _telegramProbe = probe;
+        _telegramAccounts = accounts;
         var configured = string.IsNullOrWhiteSpace(settings.TelegramDirectory) ? "自动探测" : "手动指定";
         TelegramSettingsDot.Fill = new SolidColorBrush(
             probe == null ? Microsoft.UI.Colors.Tomato : Microsoft.UI.Colors.LimeGreen);
-        TelegramSettingsStatus.Text = probe == null ? "未找到" : "已找到";
+        TelegramSettingsStatus.Text = probe == null
+            ? "未找到"
+            : accounts.Count > 1
+                ? $"已找到 {accounts.Count} 个账号"
+                : "已找到";
         TelegramSourcePath.Text = probe == null
             ? "未找到 Telegram 桌面版数据。请先在本机登录桌面版，或点「手动选择目录…」指定 tdata 目录。"
             : $"{configured}：{probe.TdataPath}";
+
+        FillTelegramAccounts(settings.TelegramAccount);
+    }
+
+    /// <summary>填充 Telegram 账号下拉，并同步导入卡片上的账号提示。</summary>
+    private void FillTelegramAccounts(string? selectedId)
+    {
+        var options = _telegramAccounts
+            .Select((account) => new AccountOption(account.Id, TelegramAccountLabel(account), account.Directory))
+            .ToList();
+
+        _sourceUiUpdating = true;
+        try
+        {
+            // 没存过选择时，默认落在第一个账号上：导入侧的兜底也是它，界面上不能显示成别的账号
+            var defaultId = _telegramAccounts.FirstOrDefault((account) => account.Index == 0)?.Id
+                            ?? options.FirstOrDefault()?.Id;
+            TelegramAccountBox.ItemsSource = options;
+            TelegramAccountBox.SelectedItem =
+                options.FirstOrDefault((option) =>
+                    string.Equals(option.Id, selectedId, StringComparison.OrdinalIgnoreCase))
+                ?? options.FirstOrDefault((option) =>
+                    string.Equals(option.Id, defaultId, StringComparison.OrdinalIgnoreCase))
+                ?? options.FirstOrDefault();
+        }
+        finally
+        {
+            _sourceUiUpdating = false;
+        }
+
+        UpdateTelegramAccountHint();
+    }
+
+    private void UpdateTelegramAccountHint()
+    {
+        if (TelegramAccountBox.SelectedItem is AccountOption selected)
+        {
+            // 与 QQ / 微信卡片保持一致：只报账号，不带时间，避免和下面的说明挤在一起
+            TelegramAccountHint.Text = _telegramAccounts.Count > 1
+                ? $"Telegram 账号：{selected.Id}，可在「设置 → 表情来源」中切换"
+                : $"Telegram 账号：{selected.Id}";
+            TelegramAccountHint.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            TelegramAccountHint.Text = string.Empty;
+            TelegramAccountHint.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>与微信账号一致：直接显示账号目录名 + 最近更新时间，便于和微信的 wxid 对照。</summary>
+    private static string TelegramAccountLabel(TelegramAccount account)
+    {
+        var time = account.ModifiedUtc == DateTime.MinValue
+            ? "时间未知"
+            : $"{account.ModifiedUtc.ToLocalTime():yyyy-MM-dd HH:mm} 更新";
+        return $"{account.Id}（{time}）";
+    }
+
+    private void OnTelegramAccountChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_sourceUiUpdating) return;
+        if (!ReferenceEquals(sender, TelegramAccountBox)) return;
+        if (TelegramAccountBox.SelectedItem is not AccountOption option) return;
+
+        var app = (App)Application.Current;
+        app.Settings.TelegramAccount = option.Id;
+        try
+        {
+            app.Settings.Save(app.DataDirectory);
+        }
+        catch (Exception error)
+        {
+            ShowNotice($"保存 Telegram 账号失败：{error.Message}", InfoBarSeverity.Error);
+        }
+
+        UpdateTelegramAccountHint();
     }
 
     private async Task<PcQqSource?> ResolveQqSourceAsync()
@@ -932,7 +1021,8 @@ public sealed partial class LibraryPage : Page
                     progress,
                     CancellationToken.None,
                     ((App)Application.Current).Settings.TelegramDirectory,
-                    converter);
+                    converter,
+                    ((App)Application.Current).Settings.TelegramAccount);
 
                 var failed = result.Missing + result.Unsupported + result.Invalid;
                 return (result.Duplicates, failed, result.Warnings);

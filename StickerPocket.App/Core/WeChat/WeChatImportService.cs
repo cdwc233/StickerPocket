@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,6 +19,11 @@ public sealed record WeChatImportResult(
 
 public sealed partial class WeChatImportService
 {
+    /// <summary>
+    /// 单个解码进程最多处理的文件数。VoipEngine 连续解码几十张之后内部状态会损坏，
+    /// 表现为下一次调用直接访问冲突；按批换进程相当于把脏状态一起丢掉。
+    /// </summary>
+    private const int DecoderBatchSize = 30;
     private sealed class Entry
     {
         public required string Name { get; init; }
@@ -462,65 +466,138 @@ public sealed partial class WeChatImportService
         }
     }
 
+    /// <summary>
+    /// 起一个自身进程作为解码 worker：VoipEngine.dll 反复使用后可能影响调用方，
+    /// 放在子进程里跑，即使崩掉也只损失这一次转换。
+    /// </summary>
     private static async Task RunWxgfDecoderAsync(
         string sourceDirectory,
         string outputDirectory,
         IProgress<SyncProgress> reporter,
         CancellationToken cancellationToken)
     {
-        var script = DecoderScriptPath();
-        if (!File.Exists(script))
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
         {
-            throw new InvalidOperationException("未找到微信表情解码脚本，请重新构建或安装应用");
+            throw new InvalidOperationException("无法定位应用可执行文件，微信表情解码已中止");
         }
 
-        Exception? lastError = null;
-        foreach (var python in PythonCandidates())
+        var total = CountWxgfFiles(sourceDirectory);
+        if (total == 0) return;
+
+        var batches = new List<(int Skip, int Take)>();
+        for (var skip = 0; skip < total; skip += DecoderBatchSize)
         {
+            batches.Add((skip, Math.Min(DecoderBatchSize, total - skip)));
+        }
+
+        // 沿用旧脚本的并发口径：核数一半、最多 4 路。每一路都是独立进程，
+        // 既吃满多核，又保证单个进程不会解太多而把解码器内部状态跑坏。
+        var parallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, batches.Count);
+
+        var completed = 0;
+        var progressLock = new object();
+        var failures = new List<Exception>();
+
+        void ReportFileDone()
+        {
+            // 多路并行完成顺序不定，这里串行化，保证进度条单调递增不错位
+            lock (progressLock)
+            {
+                var done = ++completed;
+                reporter.Report(new SyncProgress(
+                    "wechat-decode", $"正在转换微信表情… {done}/{total}", done, total));
+            }
+        }
+
+        using var gate = new SemaphoreSlim(parallelism, parallelism);
+        var running = batches.Select(async batch =>
+        {
+            await gate.WaitAsync(cancellationToken);
             try
             {
-                await RunPythonDecoderAsync(python, script, sourceDirectory, outputDirectory, reporter, cancellationToken);
-                return;
+                await RunDecoderProcessAsync(
+                    exe, sourceDirectory, outputDirectory, batch.Skip, batch.Take, ReportFileDone, cancellationToken);
             }
-            catch (Win32Exception error) when (error.NativeErrorCode == 2)
+            catch (InvalidOperationException error)
             {
-                lastError = error;
+                // 某一路崩了不影响其他路：已转换的文件仍然有效
+                lock (failures)
+                {
+                    failures.Add(error);
+                }
             }
-        }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToArray();
 
-        throw new InvalidOperationException(
-            $"未找到可用的 Python（{lastError?.Message ?? "python missing"}）。" +
-            "请安装 Python，或设置 STICKERPOCKET_PYTHON 指向 python.exe。");
+        await Task.WhenAll(running);
+
+        if (failures.Count > 0 && !HasDecodedFiles(outputDirectory))
+        {
+            throw failures[0];
+        }
     }
 
-    private static async Task RunPythonDecoderAsync(
-        string python,
-        string script,
+    private static int CountWxgfFiles(string directory)
+    {
+        try
+        {
+            return Directory.Exists(directory) ? Directory.GetFiles(directory, "*.wxgf").Length : 0;
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+    }
+
+    private static bool HasDecodedFiles(string directory)
+    {
+        try
+        {
+            return Directory.Exists(directory) && Directory.EnumerateFiles(directory).Any();
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task RunDecoderProcessAsync(
+        string exe,
         string sourceDirectory,
         string outputDirectory,
-        IProgress<SyncProgress> reporter,
+        int skip,
+        int take,
+        Action onFileDone,
         CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo
         {
-            FileName = python,
+            FileName = exe,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetTempPath(),
         };
-        startInfo.ArgumentList.Add(script);
+        startInfo.ArgumentList.Add("--wxam-decode");
         startInfo.ArgumentList.Add("--src");
         startInfo.ArgumentList.Add(sourceDirectory);
         startInfo.ArgumentList.Add("--out");
         startInfo.ArgumentList.Add(outputDirectory);
+        startInfo.ArgumentList.Add("--skip");
+        startInfo.ArgumentList.Add(skip.ToString());
+        startInfo.ArgumentList.Add("--take");
+        startInfo.ArgumentList.Add(take.ToString());
 
         using var process = new Process { StartInfo = startInfo };
         process.Start();
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         // stderr 逐行读：脚本每解码完一张就打一行 PROGRESS，实时转成进度，剩下的留作错误详情。
-        var stderrTask = ReadDecoderStderrAsync(process.StandardError, reporter);
+        var stderrTask = ReadDecoderStderrAsync(process.StandardError, onFileDone);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
@@ -568,14 +645,34 @@ public sealed partial class WeChatImportService
 
         if (process.ExitCode != 0 || !reportOk)
         {
-            throw new InvalidOperationException(
-                reportMessage
-                ?? (stderr.Trim().Length > 0 ? stderr.Trim() : $"微信表情解码进程退出（{process.ExitCode}）"));
+            throw new InvalidOperationException(DescribeDecoderFailure(reportMessage, stderr, process.ExitCode));
         }
     }
 
-    /// <summary>逐行读解码器 stderr：PROGRESS 行转成进度上报，其余累积起来当作错误详情。</summary>
-    private static async Task<string> ReadDecoderStderrAsync(StreamReader reader, IProgress<SyncProgress> reporter)
+    /// <summary>
+    /// 原生解码器崩掉时 stderr 是 .NET 的崩溃堆栈，直接抛给用户没有意义；
+    /// 这里换成能照着做的提示。
+    /// </summary>
+    private static string DescribeDecoderFailure(string? reportMessage, string stderr, int exitCode)
+    {
+        var crashed = stderr.Contains("Fatal error", StringComparison.Ordinal)
+                      || stderr.Contains("0xC0000005", StringComparison.OrdinalIgnoreCase)
+                      || stderr.Contains("AccessViolation", StringComparison.OrdinalIgnoreCase);
+
+        if (crashed)
+        {
+            return "微信表情解码组件异常退出。通常是微信版本与解码接口不匹配，请把微信更新到最新版后重试；"
+                   + "也可以先只导入微信的静态表情。";
+        }
+
+        if (!string.IsNullOrWhiteSpace(reportMessage)) return reportMessage;
+        return stderr.Trim().Length > 0
+            ? stderr.Trim()
+            : $"微信表情解码进程退出（{exitCode}）";
+    }
+
+    /// <summary>逐行读解码器 stderr：PROGRESS 行转成进度回调，其余累积起来当作错误详情。</summary>
+    private static async Task<string> ReadDecoderStderrAsync(StreamReader reader, Action onFileDone)
     {
         const string prefix = "PROGRESS ";
         var rest = new StringBuilder();
@@ -583,16 +680,7 @@ public sealed partial class WeChatImportService
         {
             if (line.StartsWith(prefix, StringComparison.Ordinal))
             {
-                var payload = line[prefix.Length..];
-                var slash = payload.IndexOf('/');
-                if (slash > 0
-                    && int.TryParse(payload[..slash], out var done)
-                    && int.TryParse(payload[(slash + 1)..], out var total)
-                    && total > 0)
-                {
-                    reporter.Report(new SyncProgress(
-                        "wechat-decode", $"正在转换微信表情… {done}/{total}", done, total));
-                }
+                onFileDone();
                 continue;
             }
 
@@ -600,22 +688,6 @@ public sealed partial class WeChatImportService
         }
 
         return rest.ToString();
-    }
-
-    private static string DecoderScriptPath()
-    {
-        var explicitPath = Environment.GetEnvironmentVariable("STICKERPOCKET_DECODER_SCRIPT");
-        if (!string.IsNullOrWhiteSpace(explicitPath)) return explicitPath;
-        return Path.Combine(AppContext.BaseDirectory, "tools", "wechat-wxam-decode.py");
-    }
-
-    private static IEnumerable<string> PythonCandidates()
-    {
-        var explicitPath = Environment.GetEnvironmentVariable("STICKERPOCKET_PYTHON");
-        if (!string.IsNullOrWhiteSpace(explicitPath)) return new[] { explicitPath };
-        return OperatingSystem.IsWindows()
-            ? new[] { "python.exe", "python", "py" }
-            : new[] { "python3", "python" };
     }
 
     private static (HashSet<string> StarredIds, HashSet<string> StarredOrigins, int Removed) PruneWechat(

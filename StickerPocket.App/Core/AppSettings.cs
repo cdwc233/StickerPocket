@@ -17,8 +17,11 @@ public sealed class AppSettings
     /// <summary>主题色："system" 跟随 Windows，或 #RRGGBB 形式的预制颜色。</summary>
     public string AccentColor { get; set; } = AccentPalette.System;
     public string? AdbPath { get; set; }
-    public bool OcrEnabled { get; set; } = true;
-    public bool TaggingEnabled { get; set; } = true;
+    /// <summary>导入时自动 OCR 识别文字。默认关闭：模型推理会明显拖慢批量导入，需要时再开。</summary>
+    public bool OcrEnabled { get; set; }
+
+    /// <summary>导入时用本地模型自动打标签。默认关闭，理由同上。</summary>
+    public bool TaggingEnabled { get; set; }
 
     /// <summary>手动指定的电脑 QQ 目录：可以是账号目录，也可以是它的上级根目录。</summary>
     public string? PcQqDirectory { get; set; }
@@ -28,6 +31,9 @@ public sealed class AppSettings
 
     /// <summary>手动指定的 Telegram tdata 目录；为空则自动查找标准位置与运行中的客户端。</summary>
     public string? TelegramDirectory { get; set; }
+
+    /// <summary>导入 Telegram 时使用的账号目录名；为空表示第一个账号。</summary>
+    public string? TelegramAccount { get; set; }
 
     /// <summary>导入电脑 QQ 时使用的账号目录名；为空则取最近活跃的账号。</summary>
     public string? PcQqAccount { get; set; }

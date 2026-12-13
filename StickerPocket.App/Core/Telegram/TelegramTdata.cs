@@ -5,6 +5,13 @@ using System.Text;
 
 namespace StickerPocket.Core.Telegram;
 
+/// <summary>tdata 下的一个已登录账号。</summary>
+/// <param name="Id">账号目录名（本地密钥派生出的十六进制串）。</param>
+/// <param name="Directory">账号目录的完整路径。</param>
+/// <param name="ModifiedUtc">最近活跃时间，用于默认排序。</param>
+/// <param name="Index">账号序号，0 为第一个；推不出来时为 -1。</param>
+public sealed record TelegramAccount(string Id, string Directory, DateTime ModifiedUtc, int Index);
+
 /// <summary>一次读取前后的文件签名，用于发现并发修改。</summary>
 internal readonly record struct FileSignature(long Length, DateTime LastWriteUtc)
 {
@@ -70,6 +77,82 @@ public static class TelegramTdata
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return false;
         return File.Exists(Path.Combine(path, "key_datas"))
                || File.Exists(Path.Combine(path, "key_data"));
+    }
+
+    /// <summary>
+    /// 列出 tdata 下所有已登录账号。Telegram 桌面版最多可同时登录 3 个账号（Premium 4 个），
+    /// 每个账号一个以本地密钥派生的十六进制目录，各自带 map 文件。
+    /// </summary>
+    public static List<TelegramAccount> FindAccounts(string? configuredDirectory = null)
+    {
+        var tdata = Find(configuredDirectory);
+        if (tdata == null) return new List<TelegramAccount>();
+
+        var accounts = new List<TelegramAccount>();
+        string[] directories;
+        try
+        {
+            directories = Directory.GetDirectories(tdata);
+        }
+        catch (IOException)
+        {
+            return accounts;
+        }
+
+        foreach (var directory in directories)
+        {
+            var name = Path.GetFileName(directory);
+            if (name.Length != 16 || !name.All(char.IsAsciiHexDigit)) continue;
+
+            var map = FindTdfFile(directory, "map");
+            if (map == null) continue;
+
+            DateTime modified;
+            try
+            {
+                modified = File.GetLastWriteTimeUtc(map);
+            }
+            catch (IOException)
+            {
+                modified = DateTime.MinValue;
+            }
+
+            accounts.Add(new TelegramAccount(name, directory, modified, AccountIndex(name)));
+        }
+
+        return accounts
+            .OrderBy(account => account.Index < 0 ? int.MaxValue : account.Index)
+            .ThenByDescending(account => account.ModifiedUtc)
+            .ToList();
+    }
+
+    /// <summary>账号目录名还原成序号：0 表示第一个账号，-1 表示推不出来（例如被 -workdir 挪过）。</summary>
+    public static int AccountIndex(string accountFolder)
+    {
+        for (var index = 0; index < 10; index++)
+        {
+            var dataName = index == 0 ? "data" : $"data#{index}";
+            if (string.Equals(
+                    TelegramFileKey.AccountFolder(dataName), accountFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>账号目录里的 TDF 文件：新版本优先 "maps"，旧版本是 "map0"/"map1"。</summary>
+    public static string? FindTdfFile(string parent, string name)
+    {
+        var safe = Path.Combine(parent, name + "s");
+        if (File.Exists(safe)) return safe;
+
+        var zero = Path.Combine(parent, name + "0");
+        if (File.Exists(zero)) return zero;
+
+        var one = Path.Combine(parent, name + "1");
+        return File.Exists(one) ? one : null;
     }
 
     /// <summary>返回 tdata 目录的候选位置，供界面提示使用。</summary>

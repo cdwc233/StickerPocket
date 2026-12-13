@@ -43,11 +43,12 @@ public sealed class TelegramImportService
         IProgress<SyncProgress>? progress = null,
         CancellationToken cancellationToken = default,
         string? configuredDirectory = null,
-        ITelegramTranscoder? transcoder = null)
+        ITelegramTranscoder? transcoder = null,
+        string? accountId = null)
     {
         var reporter = progress ?? new Progress<SyncProgress>();
         return Task.Run(
-            () => ImportCoreAsync(library, reporter, cancellationToken, configuredDirectory, transcoder),
+            () => ImportCoreAsync(library, reporter, cancellationToken, configuredDirectory, transcoder, accountId),
             cancellationToken);
     }
 
@@ -56,7 +57,8 @@ public sealed class TelegramImportService
         IProgress<SyncProgress> reporter,
         CancellationToken cancellationToken,
         string? configuredDirectory,
-        ITelegramTranscoder? transcoder)
+        ITelegramTranscoder? transcoder,
+        string? accountId)
     {
         var startedAt = Stopwatch.StartNew();
         var warnings = new List<string>();
@@ -89,11 +91,15 @@ public sealed class TelegramImportService
             throw new InvalidOperationException("Telegram 本地密钥格式不受支持，可能是更新后的新版数据结构。");
         }
 
-        var accountFolder = TelegramFileKey.AccountFolder();
+        // 用户在设置里选了账号就用它，否则退回第一个账号（data）
+        var accountFolder = string.IsNullOrWhiteSpace(accountId)
+            ? TelegramFileKey.AccountFolder()
+            : accountId;
         var accountPath = Path.Combine(tdata, accountFolder);
         if (!Directory.Exists(accountPath))
         {
-            throw new InvalidOperationException("未找到 Telegram 默认账号目录，请确认已在该账号下登录。");
+            throw new InvalidOperationException(
+                "未找到所选的 Telegram 账号目录，可能已在 Telegram 里移除。请重新选择账号后再导入。");
         }
 
         reporter.Report(new SyncProgress("telegram-index", "正在读取已添加的贴纸包…"));
