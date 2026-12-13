@@ -1,8 +1,10 @@
 # 表情口袋 · StickerPocket
 
-<p align="center"><img src="StickerPocket.App/Assets/appicon.svg" width="128" alt="表情口袋图标" /></p>
+<p align="center"><img src="StickerPocket.App/Assets/app.ico" width="128" alt="表情口袋图标" /></p>
 
 StickerPocket 是一款 Windows 本地表情管理工具，可将 QQ、微信收藏的表情集中浏览、整理和导出。
+
+<img width="1484" height="992" alt="image" src="https://github.com/user-attachments/assets/fd28fb4f-76f6-465d-afc6-5e0bf8bf9123" />
 
 ## 功能
 
