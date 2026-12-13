@@ -1,11 +1,12 @@
-; 表情口袋（StickerPocket）Inno Setup 安装脚本
+; 表情口袋 Inno Setup 安装脚本
 ; 构建步骤：
 ;   1. dotnet publish StickerPocket.App\StickerPocket.App.csproj -c Release -r win-x64 --self-contained true -o dist\StickerPocket
 ;   2. ISCC installer\StickerPocket.iss
 ; 产物：dist\StickerPocketSetup-<版本>.exe
+; 说明：StickerPocket 仅作项目名保留在仓库、exe 名与发布产物上，面向用户的界面一律用「表情口袋」。
 
-#define MyAppDisplayName "表情口袋 · StickerPocket"
-#define MyAppVersion "1.2.0"
+#define MyAppDisplayName "表情口袋"
+#define MyAppVersion "1.2.1"
 #define MyAppExeName "StickerPocket.App.exe"
 
 [Setup]
@@ -14,7 +15,7 @@ AppId={{6B54E7B1-6DB7-4CDA-8B4E-4D1A5B36CD9E}
 AppName={#MyAppDisplayName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppDisplayName} {#MyAppVersion}
-AppPublisher=StickerPocket
+AppPublisher={#MyAppDisplayName}
 DefaultDirName={autopf}\StickerPocket
 DefaultGroupName={#MyAppDisplayName}
 DisableProgramGroupPage=yes
@@ -40,6 +41,11 @@ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescrip
 
 [Files]
 Source: "..\dist\StickerPocket\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; 旧版快捷方式名为「表情口袋 · StickerPocket」，升级后清掉，避免开始菜单/桌面出现两个入口
+Type: filesandordirs; Name: "{autoprograms}\表情口袋 · StickerPocket"
+Type: files; Name: "{autodesktop}\表情口袋 · StickerPocket.lnk"
 
 [Icons]
 Name: "{group}\{#MyAppDisplayName}"; Filename: "{app}\{#MyAppExeName}"

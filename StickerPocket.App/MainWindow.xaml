@@ -19,15 +19,14 @@
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
                 Spacing="10">
-                <Image Width="24" Height="24">
-                    <Image.Source>
-                        <SvgImageSource UriSource="ms-appx:///Assets/appicon.svg" />
-                    </Image.Source>
-                </Image>
+                <Image
+                    Width="24"
+                    Height="24"
+                    Source="ms-appx:///Assets/appicon.png" />
                 <TextBlock
                     FontSize="13"
                     FontWeight="SemiBold"
-                    Text="表情口袋 · StickerPocket" />
+                    Text="表情口袋" />
             </StackPanel>
         </Grid>
 

@@ -10,7 +10,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title = "表情口袋 · StickerPocket";
+        Title = "表情口袋";
         PageHost.Content = new Views.LibraryPage();
         RootLayout.RequestedTheme = ((App)Application.Current).Settings.ToElementTheme();
         ExtendsContentIntoTitleBar = true;

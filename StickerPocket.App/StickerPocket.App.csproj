@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>StickerPocket</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
@@ -28,7 +28,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Assets\appicon.svg">
+    <Content Include="Assets\appicon.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="Assets\Brands\**\*">
@@ -75,5 +75,20 @@
   <Target Name="CopyAppPriToPublish" AfterTargets="Publish">
     <Copy SourceFiles="$(OutDir)$(AssemblyName).pri" DestinationFolder="$(PublishDir)"
         Condition="Exists('$(OutDir)$(AssemblyName).pri')" />
+  </Target>
+
+  <!-- 发布瘦身：
+       1) OnnxRuntime NuGet 会把 *.lib 静态导入库一起复制，那是编译期产物，运行完全不需要（约 22 MB）；
+       2) pdb 是调试符号，Release 分发不需要；
+       3) DirectML.dll 只在显式启用 GPU 执行提供程序时才加载，本应用用的是 CPU 推理
+          （SessionOptions 未 AppendExecutionProvider），可省约 19 MB。
+          若将来要开 GPU，构建时加 /p:KeepDirectML=true 即可保留。 -->
+  <Target Name="TrimPublishBloat" AfterTargets="Publish">
+    <ItemGroup>
+      <_PublishBloat Include="$(PublishDir)**\*.lib" />
+      <_PublishBloat Include="$(PublishDir)*.pdb" />
+      <_PublishBloat Include="$(PublishDir)DirectML.dll" Condition="'$(KeepDirectML)' != 'true'" />
+    </ItemGroup>
+    <Delete Files="@(_PublishBloat)" />
   </Target>
 </Project>

@@ -1342,22 +1342,25 @@
                                             <StackPanel Orientation="Horizontal" Spacing="16">
                                                 <Image
                                                     Width="64"
-                                                    Height="64">
-                                                    <Image.Source>
-                                                        <SvgImageSource UriSource="ms-appx:///Assets/appicon.svg" />
-                                                    </Image.Source>
-                                                </Image>
+                                                    Height="64"
+                                                    Source="ms-appx:///Assets/appicon.png" />
                                                 <StackPanel VerticalAlignment="Center" Spacing="4">
-                                                    <TextBlock FontSize="26" FontWeight="SemiBold" Text="表情口袋 · StickerPocket" />
+                                                    <StackPanel
+                                                        Orientation="Horizontal"
+                                                        Spacing="10">
+                                                        <TextBlock FontSize="26" FontWeight="SemiBold" Text="表情口袋" />
+                                                        <TextBlock
+                                                            x:Name="AboutVersionText"
+                                                            Margin="0,0,0,4"
+                                                            VerticalAlignment="Bottom"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                            Text="版本 1.2.0" />
+                                                    </StackPanel>
                                                     <TextBlock
                                                         FontSize="13"
                                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                         Text="把散落在各个客户端里的表情，收进一个自己能掌控的库" />
-                                                    <TextBlock
-                                                        x:Name="AboutVersionText"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                        Text="版本 1.2.0" />
                                                 </StackPanel>
                                             </StackPanel>
                                             <StackPanel
@@ -1455,7 +1458,7 @@
                                                     FontSize="12.5"
                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                     LineHeight="22"
-                                                    Text="• 本产品是独立开发的第三方本地工具，与腾讯 QQ、微信、抖音等软件的运营方及其关联公司不存在任何隶属、合作、赞助或授权关系，亦未获得其认可。&#x0a;• “QQ”“微信”“抖音”等名称、商标及产品形象归各自权利人所有，本产品仅在描述数据兼容性时作说明性引用，不构成任何官方背书。&#x0a;• 本产品不破解、不修改、不干扰上述客户端软件及其服务，仅在用户本人登录的前提下读取用户本机上自行产生的表情数据文件。&#x0a;• 用户应遵守相关平台的用户协议及适用法律法规，因违规使用产生的责任由用户自行承担。&#x0a;• 收录的表情作品版权归原作者或创作者所有，导出内容仅供个人收藏使用，请勿用于商业用途或再分发。&#x0a;• 本产品按「现状」提供，不附带任何形式的保证；对因使用本产品造成的任何损失，开发者不承担责任。"
+                                                    Text="• 本产品为独立开发的第三方本地工具，与腾讯、抖音等公司及其产品无隶属、合作或授权关系。&#x0a;• 「QQ」「微信」「抖音」等名称与商标归各自权利人所有，此处仅作数据兼容性说明。&#x0a;• 不破解、不修改任何客户端，仅读取用户本机上自行产生的表情数据；使用需遵守各平台协议及当地法律。&#x0a;• 表情版权归原作者所有，导出内容仅供个人收藏，请勿商用或再分发；本产品按「现状」提供，不承担使用风险。"
                                                     TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
