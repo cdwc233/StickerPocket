@@ -22,3 +22,7 @@ app/build
 # Agent workspaces (not part of the project)
 /.workbuddy/
 /.screenshots/
+
+# Local-only artifacts: promo video materials and design canvas files
+/promo/
+*.miora
