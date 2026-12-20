@@ -24,21 +24,12 @@ public sealed class AdbException : Exception
 
 public sealed class AdbService
 {
-    private static string ManagedToolsDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StickerPocket", "platform-tools");
+    /// <summary>随应用分发的 Android Platform-Tools（发布目录下的 tools\platform-tools）。统一只使用这一份 adb。</summary>
+    public static string BundledAdbPath => Path.Combine(AppContext.BaseDirectory, "tools", "platform-tools", "adb.exe");
+
     private AdbInfo? _cachedAdb;
 
-    public string? SelectedPath { get; set; }
     public void ResetDetection() => _cachedAdb = null;
-
-    public async Task<AdbInfo> ValidateAsync(string path, CancellationToken cancellationToken = default)
-    {
-        var (stdout, _) = await ExecAsync(path, new[] { "version" }, cancellationToken);
-        var version = stdout.Split('\n').FirstOrDefault()?.Trim() ?? "";
-        if (!version.Contains("Android Debug Bridge", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("所选程序不是有效的 ADB。 ");
-        return new AdbInfo(path, version);
-    }
 
     private readonly SemaphoreSlim _detectLock = new(1, 1);
 
@@ -51,34 +42,30 @@ public sealed class AdbService
         {
             if (_cachedAdb != null) return _cachedAdb;
 
-            if (!string.IsNullOrWhiteSpace(SelectedPath))
+            var path = BundledAdbPath;
+            if (!File.Exists(path))
             {
-                try { return _cachedAdb = await ValidateAsync(SelectedPath, cancellationToken); }
-                catch (Exception error) when (error is not OperationCanceledException)
-                {
-                    throw new InvalidOperationException($"已选择的 ADB 不可用：{error.Message}", error);
-                }
+                throw new InvalidOperationException($"未找到内置 ADB：{path}。请确认安装目录完整，或重新安装应用。");
             }
 
-            var errors = new List<string>();
-            foreach (var candidate in AdbCandidates())
+            try
             {
-                try
+                var (stdout, _) = await ExecAsync(path, new[] { "version" }, cancellationToken);
+                var version = stdout.Split('\n').FirstOrDefault()?.Trim() ?? "";
+                if (!version.Contains("Android Debug Bridge", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (stdout, _) = await ExecAsync(candidate, new[] { "version" }, cancellationToken);
-                    var version = stdout.Split('\n').FirstOrDefault()?.Trim() ?? "";
-                    _cachedAdb = new AdbInfo(candidate, version);
-                    return _cachedAdb;
+                    throw new InvalidOperationException($"内置 ADB 无效（{path}）：未返回 Android Debug Bridge 版本信息。");
                 }
-                catch (Exception error)
-                {
-                    errors.Add($"{candidate}: {error.Message}");
-                }
+                return _cachedAdb = new AdbInfo(path, version);
             }
-
-            throw new InvalidOperationException(
-                "未找到 adb。请安装 Android SDK Platform-Tools，或在启动前设置 ADB_PATH 指向 adb.exe。",
-                new AggregateException(errors.Select((message) => new InvalidOperationException(message))));
+            catch (InvalidOperationException)
+            {
+                throw;
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                throw new InvalidOperationException($"内置 ADB 无法运行（{path}）：{error.Message}", error);
+            }
         }
         finally
         {
@@ -182,52 +169,6 @@ public sealed class AdbService
             cancellationToken);
 
         return Directory.Exists(localDirectory) || File.Exists(localDirectory);
-    }
-
-    /// <summary>常见的 adb.exe 所在目录，顺序与自动检测一致；也供文件选择框定位起始位置。</summary>
-    public static IReadOnlyList<string> CandidateDirectories()
-    {
-        var directories = new List<string>();
-
-        var configured = Environment.GetEnvironmentVariable("ADB_PATH");
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            var directory = Path.GetDirectoryName(configured);
-            if (!string.IsNullOrWhiteSpace(directory)) directories.Add(directory);
-        }
-
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrEmpty(localAppData))
-        {
-            directories.Add(Path.Combine(localAppData, "Android", "Sdk", "platform-tools"));
-        }
-
-        foreach (var variable in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
-        {
-            var root = Environment.GetEnvironmentVariable(variable);
-            if (!string.IsNullOrWhiteSpace(root)) directories.Add(Path.Combine(root, "platform-tools"));
-        }
-
-        directories.Add(ManagedToolsDirectory);
-
-        return directories.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
-
-    private static IReadOnlyList<string> AdbCandidates()
-    {
-        var candidates = new List<string>();
-
-        var configured = Environment.GetEnvironmentVariable("ADB_PATH");
-        if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
-
-        foreach (var directory in CandidateDirectories())
-        {
-            var exe = Path.Combine(directory, "adb.exe");
-            if (File.Exists(exe)) candidates.Add(exe);
-        }
-
-        candidates.Add("adb");
-        return candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static List<AndroidDevice> ParseDevices(string stdout)

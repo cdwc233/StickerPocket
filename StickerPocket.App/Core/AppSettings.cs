@@ -16,7 +16,6 @@ public sealed class AppSettings
 
     /// <summary>主题色："system" 跟随 Windows，或 #RRGGBB 形式的预制颜色。</summary>
     public string AccentColor { get; set; } = AccentPalette.System;
-    public string? AdbPath { get; set; }
     /// <summary>导入时自动 OCR 识别文字。默认关闭：模型推理会明显拖慢批量导入，需要时再开。</summary>
     public bool OcrEnabled { get; set; }
 

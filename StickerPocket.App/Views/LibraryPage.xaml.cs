@@ -47,8 +47,6 @@ public sealed partial class LibraryPage : Page
     private bool _loaded;
     private bool _syncing;
     private bool _deviceRefreshing;
-    private bool _adbAvailable;
-    private string? _detectedAdbPath;
     private bool _phoneDeviceReady;
     private bool _phoneDialogOpen;
     private bool _phoneAccountUpdating;
@@ -74,7 +72,6 @@ public sealed partial class LibraryPage : Page
     {
         InitializeComponent();
         _store = ((App)Application.Current).Library;
-        _adb.SelectedPath = ((App)Application.Current).Settings.AdbPath;
         _qqService = new QqSyncService(_adb);
         _ocrIndexer = new OcrIndexService(_store, _ocr);
         _tagIndexer = new TagIndexService(_store, _tagger);
@@ -86,7 +83,6 @@ public sealed partial class LibraryPage : Page
     {
         InitializeComponent();
         _store = ((App)Application.Current).Library;
-        _adb.SelectedPath = ((App)Application.Current).Settings.AdbPath;
         _qqService = new QqSyncService(_adb);
         _ocrIndexer = new OcrIndexService(_store, _ocr);
         _tagIndexer = new TagIndexService(_store, _tagger);
@@ -125,7 +121,6 @@ public sealed partial class LibraryPage : Page
         OcrEnabledSwitch.IsOn = app.Settings.OcrEnabled;
         TagEnabledSwitch.IsOn = app.Settings.TaggingEnabled;
         _themeSyncing = false;
-        UpdateAdbUi();
         _memecub.ApiKey = app.Settings.MemecubApiKey;
         UpdateMemecubUi();
         if (!string.IsNullOrWhiteSpace(app.Settings.MemecubApiKey))
@@ -159,21 +154,13 @@ public sealed partial class LibraryPage : Page
             try
             {
                 adb = await _adb.DetectAsync();
-                _adbAvailable = true;
-                _detectedAdbPath = adb.Path;
-                SettingsAdbStatus.Text = "ADB 可用";
-                SettingsAdbDot.Fill = new SolidColorBrush(Microsoft.UI.Colors.LimeGreen);
-                SettingsAdbDetail.Text = $"{adb.Version}{Environment.NewLine}{adb.Path}";
                 SetAdbChip("本机 ADB 可用", Microsoft.UI.Colors.LimeGreen, $"{adb.Version}{Environment.NewLine}{adb.Path}");
             }
             catch (InvalidOperationException error)
             {
-                _adbAvailable = _phoneDeviceReady = false;
-                SettingsAdbStatus.Text = "ADB 不可用";
-                SettingsAdbDot.Fill = new SolidColorBrush(Microsoft.UI.Colors.Tomato);
-                SettingsAdbDetail.Text = error.Message;
+                _phoneDeviceReady = false;
                 SetAdbChip("本机 ADB 不可用", Microsoft.UI.Colors.Tomato, error.Message);
-                SetDeviceChip("设备未检测", Microsoft.UI.Colors.Goldenrod, "请在设置中配置 ADB");
+                SetDeviceChip("设备未检测", Microsoft.UI.Colors.Goldenrod, "请检查数据线连接与手机 USB 调试");
                 return;
             }
 
@@ -209,9 +196,6 @@ public sealed partial class LibraryPage : Page
         PhoneImportDialog.IsPrimaryButtonEnabled = _phoneDeviceReady && !busy;
         OpenDeveloperSettingsButton.IsEnabled = _phoneDeviceReady && !busy;
         RefreshDeviceButton.IsEnabled = !busy;
-        ChooseAdbButton.IsEnabled = !busy;
-        ClearAdbButton.IsEnabled = !busy;
-        SettingsAdbRefreshButton.IsEnabled = !busy;
     }
 
     private void SetAdbChip(string text, Windows.UI.Color color, string? tooltip = null)
@@ -266,107 +250,6 @@ public sealed partial class LibraryPage : Page
         SetPhoneHint(null);
         _adb.ResetDetection();
         await RefreshDeviceAsync();
-    }
-
-    private async void OnRefreshAdbClick(object sender, RoutedEventArgs e)
-    {
-        SettingsAdbMessage.Text = "";
-        _adb.ResetDetection();
-        await RefreshDeviceAsync();
-    }
-
-    private async void OnChooseAdbClick(object sender, RoutedEventArgs e)
-    {
-        SettingsAdbMessage.Text = "";
-        var path = await PickAdbFileAsync();
-        if (path == null) return;
-
-        try
-        {
-            await _adb.ValidateAsync(path);
-            SaveAdbPath(path);
-            SettingsAdbMessage.Text = "已选择本地 ADB。";
-            UpdateAdbUi();
-            await RefreshDeviceAsync();
-        }
-        catch (Exception error) { SettingsAdbMessage.Text = $"选择失败：{error.Message}"; }
-    }
-
-    private async void OnClearAdbClick(object sender, RoutedEventArgs e)
-    {
-        SettingsAdbMessage.Text = "";
-        try
-        {
-            SaveAdbPath(null);
-            SettingsAdbMessage.Text = "已清除手动选择，恢复自动检测。";
-            UpdateAdbUi();
-            await RefreshDeviceAsync();
-        }
-        catch (Exception error) { SettingsAdbMessage.Text = $"清除失败：{error.Message}"; }
-    }
-
-    /// <summary>没有手动指定过 ADB 时，「清除手动选择」无事可做，直接隐藏。</summary>
-    private void UpdateAdbUi()
-    {
-        var configured = ((App)Application.Current).Settings.AdbPath;
-        ClearAdbButton.Visibility = string.IsNullOrWhiteSpace(configured)
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-    }
-
-    /// <summary>
-    /// 文件选择框的起始目录：已手动指定的 → 已检测到的 adb 所在目录 → 常见的 platform-tools 目录。
-    /// </summary>
-    private string? SuggestAdbFolder()
-    {
-        var configured = ((App)Application.Current).Settings.AdbPath;
-        var configuredDirectory = string.IsNullOrWhiteSpace(configured) ? null : Path.GetDirectoryName(configured);
-        if (!string.IsNullOrWhiteSpace(configuredDirectory) && Directory.Exists(configuredDirectory))
-        {
-            return configuredDirectory;
-        }
-
-        if (!string.IsNullOrWhiteSpace(_detectedAdbPath))
-        {
-            var detectedDirectory = Path.GetDirectoryName(_detectedAdbPath);
-            if (!string.IsNullOrWhiteSpace(detectedDirectory) && Directory.Exists(detectedDirectory))
-            {
-                return detectedDirectory;
-            }
-        }
-
-        return AdbService.CandidateDirectories().FirstOrDefault(Directory.Exists);
-    }
-
-    private async Task<string?> PickAdbFileAsync()
-    {
-        var window = ((App)Application.Current).MainWindow;
-        if (window == null) return null;
-
-        var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id)
-        {
-            Title = "选择 adb.exe（Android SDK Platform-Tools 目录下）",
-            CommitButtonText = "使用此文件",
-            SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.ComputerFolder,
-        };
-        picker.FileTypeChoices.Add("ADB 可执行文件", new List<string> { ".exe" });
-
-        var suggested = SuggestAdbFolder();
-        if (!string.IsNullOrWhiteSpace(suggested)) picker.SuggestedFolder = suggested;
-
-        var result = await picker.PickSingleFileAsync();
-        return result?.Path;
-    }
-
-    private void SaveAdbPath(string? path)
-    {
-        var app = (App)Application.Current;
-        var previous = app.Settings.AdbPath;
-        app.Settings.AdbPath = path;
-        try { app.Settings.Save(app.DataDirectory); }
-        catch { app.Settings.AdbPath = previous; throw; }
-        _adb.SelectedPath = path;
-        _adb.ResetDetection();
     }
 
     /* ------------------------------------------------------------------ */
@@ -2420,13 +2303,21 @@ public sealed partial class LibraryPage : Page
         }
     }
 
+    /// <summary>在线搜索有下载/写入动作时互斥，也避开导入与模型任务。</summary>
+    private bool OnlineBusy => _onlineSaving || _syncing || _ocrRunning || _ocrLoading || _tagRunning || _tagLoading;
+
+    private static string OnlineTitle(MemecubResult item) =>
+        !string.IsNullOrWhiteSpace(item.TitleZh) ? item.TitleZh
+        : !string.IsNullOrWhiteSpace(item.Title) ? item.Title
+        : "在线表情";
+
     private async void OnOnlineResultClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not MemecubResult item || _onlineSaving || _syncing || _ocrRunning || _ocrLoading || _tagRunning || _tagLoading) return;
+        if (e.ClickedItem is not MemecubResult item || OnlineBusy) return;
         _onlineSaving = true;
         try
         {
-            var title = item.TitleZh ?? item.Title ?? "在线表情";
+            var title = OnlineTitle(item);
             var license = item.License.ValueKind == System.Text.Json.JsonValueKind.Object && item.License.TryGetProperty("name", out var name)
                 ? name.GetString() : null;
             var content = new StackPanel { Spacing = 10 };
@@ -2434,24 +2325,83 @@ public sealed partial class LibraryPage : Page
                 content.Children.Add(new Image { Source = new BitmapImage(imageUri), MaxHeight = 360, Stretch = Stretch.Uniform });
             content.Children.Add(new TextBlock { Text = $"来源：MemeCub · 授权：{license ?? "未知"}。使用前请核实图片授权。", TextWrapping = TextWrapping.Wrap });
             var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = content,
-                PrimaryButtonText = "保存到表情库", SecondaryButtonText = "复制", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+                PrimaryButtonText = "保存到…", SecondaryButtonText = "复制", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+            EnableLightDismiss(dialog);
             var choice = await dialog.ShowAsync();
             if (choice == ContentDialogResult.None) return;
             if (choice == ContentDialogResult.Secondary)
             {
-                OnlineStatusText.Text = "正在下载并复制表情…";
-                var copy = await _memecub.DownloadForCopyAsync(item);
-                OnlineStatusText.Text = await CopyItemAsync(copy) ? "已复制表情。" : "复制失败，请查看提示。";
+                await CopyOnlineAsync(item);
                 return;
             }
-            OnlineStatusText.Text = "正在下载并保存表情…";
-            _syncing = true;
-            UpdateAiUi();
-            var added = await _memecub.SaveAsync(_store, item);
+            // 与右键「保存到…」同一逻辑：选完分组再保存。
+            var target = await PickOnlineGroupAsync(item);
+            if (target == null) return;
+            await SaveOnlineAsync(item, target.Tag, target.Display);
+        }
+        finally
+        {
+            _onlineSaving = false;
+        }
+    }
+
+    /// <summary>右键「复制」：下载原图后写入剪贴板。</summary>
+    private async void OnOnlineCopyMenuClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MemecubResult item || OnlineBusy) return;
+        _onlineSaving = true;
+        try { await CopyOnlineAsync(item); }
+        finally { _onlineSaving = false; }
+    }
+
+    /// <summary>右键「保存到…」：先弹窗选择分组，再保存入库。</summary>
+    private async void OnOnlineSaveToMenuClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MemecubResult item || OnlineBusy) return;
+        _onlineSaving = true;
+        try
+        {
+            var target = await PickOnlineGroupAsync(item);
+            if (target == null) return;
+            await SaveOnlineAsync(item, target.Tag, target.Display);
+        }
+        finally
+        {
+            _onlineSaving = false;
+        }
+    }
+
+    private async Task CopyOnlineAsync(MemecubResult item)
+    {
+        OnlineStatusText.Text = "正在下载并复制表情…";
+        try
+        {
+            var copy = await _memecub.DownloadForCopyAsync(item);
+            OnlineStatusText.Text = await CopyItemAsync(copy) ? "已复制表情。" : "复制失败，请查看提示。";
+        }
+        catch (Exception error)
+        {
+            OnlineStatusText.Text = $"复制失败：{error.Message}";
+        }
+    }
+
+    /// <summary>保存到表情库；groupId 为空归入「未分组」，groupLabel 为空时沿用通用成功文案。</summary>
+    private async Task SaveOnlineAsync(MemecubResult item, string? groupId, string? groupLabel)
+    {
+        OnlineStatusText.Text = "正在下载并保存表情…";
+        _syncing = true;
+        UpdateAiUi();
+        try
+        {
+            var added = await _memecub.SaveAsync(_store, item, string.IsNullOrEmpty(groupId) ? null : groupId);
             _items = _store.Data.Items;
             IndexItems();
             RefreshAll(preserveScroll: true);
-            OnlineStatusText.Text = added ? "已保存到表情库。" : "该表情已在表情库中。";
+            OnlineStatusText.Text = !added
+                ? "该表情已在表情库中。"
+                : groupLabel == null
+                    ? "已保存到表情库。"
+                    : $"已保存到「{groupLabel}」。";
         }
         catch (Exception error)
         {
@@ -2460,9 +2410,153 @@ public sealed partial class LibraryPage : Page
         finally
         {
             _syncing = false;
-            _onlineSaving = false;
             UpdateAiUi();
         }
+    }
+
+    /// <summary>选择保存目标的弹窗：返回 null 表示取消，Tag 为空串表示「未分组」。</summary>
+    private async Task<TagOption?> PickOnlineGroupAsync(MemecubResult item)
+    {
+        var options = new List<TagOption> { new("", "未分组") };
+        options.AddRange(_store.Data.Groups.Select((group) => new TagOption(group.Id, group.Name)));
+
+        var picker = new ComboBox
+        {
+            ItemsSource = options,
+            DisplayMemberPath = "Display",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        picker.SelectedItem = options[0];
+
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new TextBlock
+        {
+            Text = $"把「{OnlineTitle(item)}」保存到：",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        body.Children.Add(picker);
+        if (_store.Data.Groups.Count == 0)
+        {
+            body.Children.Add(new TextBlock
+            {
+                FontSize = 12,
+                Foreground = Application.Current.Resources["TextFillColorSecondaryBrush"] as Brush,
+                Text = "还没有自建分组，可先保存到「未分组」，之后在表情库里再移动到分组。",
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "保存到表情库",
+            Content = body,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        EnableLightDismiss(dialog);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        return picker.SelectedItem as TagOption;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIElement, object> LightDismissHooked = new();
+
+    /// <summary>
+    /// ContentDialog 没有原生的点击空白关闭。它的遮罩层不在对话框自己的可视树里，而是 XamlRoot 下
+    /// 单独打开的 Popup，Child 是铺满窗口、名为 SmokeLayerBackground 的 Rectangle。
+    /// Opened 时这个矩形刚创建（尺寸 0），首次布局后还会换成另一个铺满的新实例，
+    /// 所以打开后短暂轮询 open popups，谁先成为铺满的遮罩矩形就给谁挂 Tapped。
+    /// </summary>
+    private static void EnableLightDismiss(ContentDialog dialog)
+    {
+        dialog.Opened += (_, _) =>
+        {
+            var attempts = 0;
+            var timer = dialog.DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(50);
+            timer.IsRepeating = true;
+            timer.Tick += (_, _) =>
+            {
+                // 2 秒内没有出现就放弃；出现后继续巡检到窗口期结束，防止实例被再次替换。
+                if (++attempts > 40) timer.Stop();
+                else HookSmokeLayer(dialog);
+            };
+            dialog.Closed += (_, _) => timer.Stop();
+            timer.Start();
+            HookSmokeLayer(dialog);
+        };
+    }
+
+    /// <summary>找到当前真正铺满窗口的遮罩矩形并挂 Tapped；返回本次是否找到。</summary>
+    private static bool HookSmokeLayer(ContentDialog dialog)
+    {
+        if (dialog.XamlRoot is not { } root) return false;
+        var found = false;
+
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root))
+        {
+            if (popup.Child is Microsoft.UI.Xaml.Shapes.Rectangle rect)
+            {
+                // 只认布局完成的遮罩矩形：Opened 时那个 0×0 的实例之后会被替换掉，挂它没用。
+                if (rect.ActualWidth > 0 && rect.ActualHeight > 0 &&
+                    (rect.Name == "SmokeLayerBackground" ||
+                     (rect.ActualWidth >= root.Size.Width * 0.9 && rect.ActualHeight >= root.Size.Height * 0.9)))
+                {
+                    HookLightDismiss(rect, dialog);
+                    found = true;
+                }
+            }
+            else if (popup.Child is DependencyObject host &&
+                     FindVisualChild(host, "SmokeLayerBackground") is FrameworkElement smoke)
+            {
+                HookLightDismiss(smoke, dialog);
+                found = true;
+            }
+        }
+
+        // 兜底：部分样式下遮罩层可能直接长在对话框模板里。
+        if (FindVisualChild(dialog, "SmokeLayerBackground") is FrameworkElement inTemplate)
+        {
+            HookLightDismiss(inTemplate, dialog);
+            found = true;
+        }
+        return found;
+    }
+
+    private static void HookLightDismiss(UIElement target, ContentDialog dialog)
+    {
+        if (!LightDismissHooked.TryAdd(target, new object())) return;
+        target.Tapped += (_, args) =>
+        {
+            args.Handled = true;
+            dialog.Hide();
+        };
+    }
+
+    private static FrameworkElement? FindVisualChild(DependencyObject root, string name)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement element && element.Name == name) return element;
+            if (FindVisualChild(child, name) is { } found) return found;
+        }
+        return null;
+    }
+
+    /// <summary>导入页右上角入口：跳到设置页的「表情来源」分区。</summary>
+    private void OnOpenSourceSettingsClick(object sender, RoutedEventArgs e)
+    {
+        SelectSection("settings");
+        // 设置页刚从折叠切到可见时布局尚未完成，先强制布局再滚动到目标卡片。
+        SettingsView.UpdateLayout();
+        SourcesCard.StartBringIntoView(new BringIntoViewOptions
+        {
+            VerticalAlignmentRatio = 0.05,
+            AnimationDesired = true,
+        });
     }
 
     private void OnNavigationSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)

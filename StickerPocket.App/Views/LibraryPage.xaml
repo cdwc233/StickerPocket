@@ -175,9 +175,24 @@
                             VerticalScrollBarVisibility="Auto">
                                 <Grid Margin="28,20,28,24">
                                     <StackPanel Spacing="18">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock FontSize="24" FontWeight="SemiBold" Text="导入表情" />
-                                        </StackPanel>
+                                        <Grid>
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="24"
+                                                FontWeight="SemiBold"
+                                                Text="导入表情" />
+                                            <Button
+                                                x:Name="OpenSourceSettingsButton"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Center"
+                                                Click="OnOpenSourceSettingsClick"
+                                                ToolTipService.ToolTip="前往「设置 → 表情来源」配置 QQ、微信、Telegram 的扫描目录与账号">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Text="设置表情来源" />
+                                                    <FontIcon FontSize="11" Glyph="&#xE72A;" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
 
                                         <StackPanel Spacing="16">
                                         <Border
@@ -778,6 +793,12 @@
                                 <GridView.ItemTemplate>
                                     <DataTemplate>
                                         <Border Width="150" Padding="8" CornerRadius="10" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                                            <Border.ContextFlyout>
+                                                <MenuFlyout>
+                                                    <MenuFlyoutItem Click="OnOnlineCopyMenuClick" Tag="{Binding}" Text="复制" />
+                                                    <MenuFlyoutItem Click="OnOnlineSaveToMenuClick" Tag="{Binding}" Text="保存到…" />
+                                                </MenuFlyout>
+                                            </Border.ContextFlyout>
                                             <StackPanel Spacing="6">
                                                 <Grid>
                                                     <Image Height="120" Source="{Binding ThumbUrl}" Stretch="Uniform" PointerEntered="OnOnlineImageEntered" PointerExited="OnOnlineImageExited" />
@@ -888,6 +909,7 @@
                                         </Border>
 
                                         <Border
+                                            x:Name="SourcesCard"
                                             Padding="20"
                                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -901,16 +923,23 @@
                                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                     CornerRadius="10">
                                                     <StackPanel Spacing="10">
-                                                        <Grid>
+                                                        <Grid ColumnSpacing="10">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
                                                             <TextBlock
+                                                                Grid.Column="0"
                                                                 VerticalAlignment="Center"
-                                                                FontSize="13"
+                                                                FontSize="16"
                                                                 FontWeight="SemiBold"
                                                                 Text="电脑 QQ" />
                                                             <Border
+                                                                Grid.Column="1"
                                                                 Padding="10,5"
-                                                                HorizontalAlignment="Right"
-                                                                VerticalAlignment="Top"
+                                                                VerticalAlignment="Center"
                                                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                                                 CornerRadius="6">
                                                                 <StackPanel Orientation="Horizontal" Spacing="7">
@@ -927,6 +956,15 @@
                                                                         Text="正在扫描…" />
                                                                 </StackPanel>
                                                             </Border>
+                                                            <StackPanel
+                                                                Grid.Column="3"
+                                                                VerticalAlignment="Center"
+                                                                Orientation="Horizontal"
+                                                                Spacing="8">
+                                                                <Button x:Name="QqRescanButton" Click="OnQqRescanClick" Content="重新扫描" />
+                                                                <Button x:Name="QqChooseButton" Click="OnQqChooseDirectoryClick" Content="手动选择目录…" />
+                                                                <Button x:Name="QqResetButton" Click="OnQqResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
+                                                            </StackPanel>
                                                         </Grid>
                                                         <TextBlock
                                                             FontSize="12"
@@ -945,11 +983,6 @@
                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                             IsTextSelectionEnabled="True"
                                                             TextWrapping="Wrap" />
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <Button x:Name="QqRescanButton" Click="OnQqRescanClick" Content="重新扫描" />
-                                                            <Button x:Name="QqChooseButton" Click="OnQqChooseDirectoryClick" Content="手动选择目录…" />
-                                                            <Button x:Name="QqResetButton" Click="OnQqResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
-                                                        </StackPanel>
                                                     </StackPanel>
                                                 </Border>
 
@@ -958,16 +991,23 @@
                                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                     CornerRadius="10">
                                                     <StackPanel Spacing="10">
-                                                        <Grid>
+                                                        <Grid ColumnSpacing="10">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
                                                             <TextBlock
+                                                                Grid.Column="0"
                                                                 VerticalAlignment="Center"
-                                                                FontSize="13"
+                                                                FontSize="16"
                                                                 FontWeight="SemiBold"
                                                                 Text="电脑微信" />
                                                             <Border
+                                                                Grid.Column="1"
                                                                 Padding="10,5"
-                                                                HorizontalAlignment="Right"
-                                                                VerticalAlignment="Top"
+                                                                VerticalAlignment="Center"
                                                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                                                 CornerRadius="6">
                                                                 <StackPanel Orientation="Horizontal" Spacing="7">
@@ -984,6 +1024,15 @@
                                                                         Text="正在扫描…" />
                                                                 </StackPanel>
                                                             </Border>
+                                                            <StackPanel
+                                                                Grid.Column="3"
+                                                                VerticalAlignment="Center"
+                                                                Orientation="Horizontal"
+                                                                Spacing="8">
+                                                                <Button x:Name="WechatRescanButton" Click="OnWechatRescanClick" Content="重新扫描" />
+                                                                <Button x:Name="WechatChooseButton" Click="OnWechatChooseDirectoryClick" Content="手动选择目录…" />
+                                                                <Button x:Name="WechatResetButton" Click="OnWechatResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
+                                                            </StackPanel>
                                                         </Grid>
                                                         <TextBlock
                                                             FontSize="12"
@@ -1002,11 +1051,6 @@
                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                             IsTextSelectionEnabled="True"
                                                             TextWrapping="Wrap" />
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <Button x:Name="WechatRescanButton" Click="OnWechatRescanClick" Content="重新扫描" />
-                                                            <Button x:Name="WechatChooseButton" Click="OnWechatChooseDirectoryClick" Content="手动选择目录…" />
-                                                            <Button x:Name="WechatResetButton" Click="OnWechatResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
-                                                        </StackPanel>
                                                     </StackPanel>
                                                 </Border>
 
@@ -1015,16 +1059,23 @@
                                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                     CornerRadius="10">
                                                     <StackPanel Spacing="10">
-                                                        <Grid>
+                                                        <Grid ColumnSpacing="10">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
                                                             <TextBlock
+                                                                Grid.Column="0"
                                                                 VerticalAlignment="Center"
-                                                                FontSize="13"
+                                                                FontSize="16"
                                                                 FontWeight="SemiBold"
                                                                 Text="Telegram 桌面版" />
                                                             <Border
+                                                                Grid.Column="1"
                                                                 Padding="10,5"
-                                                                HorizontalAlignment="Right"
-                                                                VerticalAlignment="Top"
+                                                                VerticalAlignment="Center"
                                                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                                                 CornerRadius="6">
                                                                 <StackPanel Orientation="Horizontal" Spacing="7">
@@ -1041,6 +1092,15 @@
                                                                         Text="正在扫描…" />
                                                                 </StackPanel>
                                                             </Border>
+                                                            <StackPanel
+                                                                Grid.Column="3"
+                                                                VerticalAlignment="Center"
+                                                                Orientation="Horizontal"
+                                                                Spacing="8">
+                                                                <Button x:Name="TelegramRescanButton" Click="OnTelegramRescanClick" Content="重新扫描" />
+                                                                <Button x:Name="TelegramChooseButton" Click="OnTelegramChooseDirectoryClick" Content="手动选择目录…" />
+                                                                <Button x:Name="TelegramResetButton" Click="OnTelegramResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
+                                                            </StackPanel>
                                                         </Grid>
                                                         <TextBlock
                                                             FontSize="12"
@@ -1059,79 +1119,8 @@
                                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                             IsTextSelectionEnabled="True"
                                                             TextWrapping="Wrap" />
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <Button x:Name="TelegramRescanButton" Click="OnTelegramRescanClick" Content="重新扫描" />
-                                                            <Button x:Name="TelegramChooseButton" Click="OnTelegramChooseDirectoryClick" Content="手动选择目录…" />
-                                                            <Button x:Name="TelegramResetButton" Click="OnTelegramResetDirectoryClick" Content="清除手动目录" Visibility="Collapsed" />
-                                                        </StackPanel>
                                                     </StackPanel>
                                                 </Border>
-                                            </StackPanel>
-                                        </Border>
-
-                                        <Border Padding="20" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16">
-                                            <StackPanel Spacing="12">
-                                                <Grid>
-                                                    <TextBlock FontSize="15" FontWeight="SemiBold" Text="Android ADB" />
-                                                    <Border
-                                                        Padding="10,5"
-                                                        HorizontalAlignment="Right"
-                                                        VerticalAlignment="Top"
-                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                        CornerRadius="6">
-                                                        <StackPanel Orientation="Horizontal" Spacing="7">
-                                                            <Ellipse
-                                                                x:Name="SettingsAdbDot"
-                                                                Width="7"
-                                                                Height="7"
-                                                                VerticalAlignment="Center"
-                                                                Fill="#C4C7D4" />
-                                                            <TextBlock
-                                                                x:Name="SettingsAdbStatus"
-                                                                FontSize="12"
-                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                Text="正在检测…" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </Grid>
-                                                <TextBlock
-                                                    FontSize="12"
-                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                    Text="「选择本地 ADB…」请选择 adb.exe（Android SDK Platform-Tools 目录下的那个，例如 C:\Users\你的用户名\AppData\Local\Android\Sdk\platform-tools\adb.exe）。"
-                                                    TextWrapping="Wrap" />
-                                                <StackPanel Spacing="3">
-                                                    <TextBlock
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        Text="版本与路径" />
-                                                    <TextBlock
-                                                        x:Name="SettingsAdbDetail"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                        IsTextSelectionEnabled="True"
-                                                        TextWrapping="Wrap" />
-                                                    <TextBlock
-                                                        x:Name="SettingsAdbMessage"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        TextWrapping="Wrap" />
-                                                </StackPanel>
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <Button
-                                                        x:Name="SettingsAdbRefreshButton"
-                                                        Click="OnRefreshAdbClick"
-                                                        Content="重新检测" />
-                                                    <Button
-                                                        x:Name="ChooseAdbButton"
-                                                        Click="OnChooseAdbClick"
-                                                        Content="选择本地 ADB…" />
-                                                    <Button
-                                                        x:Name="ClearAdbButton"
-                                                        Click="OnClearAdbClick"
-                                                        Content="清除手动选择"
-                                                        Visibility="Collapsed" />
-                                                </StackPanel>
                                             </StackPanel>
                                         </Border>
 
@@ -1142,53 +1131,59 @@
                                             BorderThickness="1"
                                             CornerRadius="16">
                                             <StackPanel Spacing="14">
-                                                <Grid>
-                                                    <StackPanel Spacing="4">
-                                                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="文字识别（OCR）" />
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnSpacing="10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
                                                         <TextBlock
-                                                            FontSize="12.5"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            Text="识别表情包里的文字，使其能被搜索命中。"
-                                                            TextWrapping="Wrap" />
-                                                    </StackPanel>
-                                                    <Border
-                                                        Padding="10,5"
-                                                        HorizontalAlignment="Right"
-                                                        VerticalAlignment="Top"
-                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                        CornerRadius="6">
-                                                        <StackPanel Orientation="Horizontal" Spacing="7">
-                                                            <Ellipse
-                                                                x:Name="OcrModelDot"
-                                                                Width="7"
-                                                                Height="7"
-                                                                VerticalAlignment="Center"
-                                                                Fill="#C4C7D4" />
-                                                            <TextBlock
-                                                                x:Name="OcrModelStatusText"
-                                                                FontSize="12"
-                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                Text="未加载" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </Grid>
-
-                                                <Grid ColumnSpacing="12">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
+                                                            Grid.Column="0"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="15"
+                                                            FontWeight="SemiBold"
+                                                            Text="文字识别（OCR）" />
+                                                        <Border
+                                                            Grid.Column="1"
+                                                            Padding="10,5"
+                                                            VerticalAlignment="Center"
+                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                            CornerRadius="6">
+                                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                                <Ellipse
+                                                                    x:Name="OcrModelDot"
+                                                                    Width="7"
+                                                                    Height="7"
+                                                                    VerticalAlignment="Center"
+                                                                    Fill="#C4C7D4" />
+                                                                <TextBlock
+                                                                    x:Name="OcrModelStatusText"
+                                                                    FontSize="12"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    Text="未加载" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <TextBlock
+                                                            Grid.Column="3"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="14"
+                                                            Text="导入时自动识别文字" />
+                                                        <ToggleSwitch
+                                                            x:Name="OcrEnabledSwitch"
+                                                            Grid.Column="4"
+                                                            MinWidth="0"
+                                                            VerticalAlignment="Center"
+                                                            Toggled="OnModelSwitchToggled" />
+                                                    </Grid>
                                                     <TextBlock
-                                                        VerticalAlignment="Center"
-                                                        FontSize="14"
-                                                        Text="导入时自动识别文字" />
-                                                    <ToggleSwitch
-                                                        x:Name="OcrEnabledSwitch"
-                                                        Grid.Column="1"
-                                                        MinWidth="0"
-                                                        VerticalAlignment="Center"
-                                                        Toggled="OnModelSwitchToggled" />
-                                                </Grid>
+                                                        FontSize="12.5"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="识别表情包里的文字，使其能被搜索命中。"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
 
                                                 <Border
                                                     Padding="14"
@@ -1242,53 +1237,59 @@
                                             BorderThickness="1"
                                             CornerRadius="16">
                                             <StackPanel Spacing="14">
-                                                <Grid>
-                                                    <StackPanel Spacing="4">
-                                                        <TextBlock FontSize="15" FontWeight="SemiBold" Text="图片标签" />
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnSpacing="10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
                                                         <TextBlock
-                                                            FontSize="12.5"
-                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                            Text="自动识别颜色、猫、狗、食物等常见标签，用于搜索和筛选。"
-                                                            TextWrapping="Wrap" />
-                                                    </StackPanel>
-                                                    <Border
-                                                        Padding="10,5"
-                                                        HorizontalAlignment="Right"
-                                                        VerticalAlignment="Top"
-                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                        CornerRadius="6">
-                                                        <StackPanel Orientation="Horizontal" Spacing="7">
-                                                            <Ellipse
-                                                                x:Name="TagModelDot"
-                                                                Width="7"
-                                                                Height="7"
-                                                                VerticalAlignment="Center"
-                                                                Fill="#C4C7D4" />
-                                                            <TextBlock
-                                                                x:Name="TagModelStatusText"
-                                                                FontSize="12"
-                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                Text="未加载" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </Grid>
-
-                                                <Grid ColumnSpacing="12">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
+                                                            Grid.Column="0"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="15"
+                                                            FontWeight="SemiBold"
+                                                            Text="图片标签" />
+                                                        <Border
+                                                            Grid.Column="1"
+                                                            Padding="10,5"
+                                                            VerticalAlignment="Center"
+                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                            CornerRadius="6">
+                                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                                <Ellipse
+                                                                    x:Name="TagModelDot"
+                                                                    Width="7"
+                                                                    Height="7"
+                                                                    VerticalAlignment="Center"
+                                                                    Fill="#C4C7D4" />
+                                                                <TextBlock
+                                                                    x:Name="TagModelStatusText"
+                                                                    FontSize="12"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    Text="未加载" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <TextBlock
+                                                            Grid.Column="3"
+                                                            VerticalAlignment="Center"
+                                                            FontSize="14"
+                                                            Text="导入时自动添加标签" />
+                                                        <ToggleSwitch
+                                                            x:Name="TagEnabledSwitch"
+                                                            Grid.Column="4"
+                                                            MinWidth="0"
+                                                            VerticalAlignment="Center"
+                                                            Toggled="OnModelSwitchToggled" />
+                                                    </Grid>
                                                     <TextBlock
-                                                        VerticalAlignment="Center"
-                                                        FontSize="14"
-                                                        Text="导入时自动添加标签" />
-                                                    <ToggleSwitch
-                                                        x:Name="TagEnabledSwitch"
-                                                        Grid.Column="1"
-                                                        MinWidth="0"
-                                                        VerticalAlignment="Center"
-                                                        Toggled="OnModelSwitchToggled" />
-                                                </Grid>
+                                                        FontSize="12.5"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="自动识别颜色、猫、狗、食物等常见标签，用于搜索和筛选。"
+                                                        TextWrapping="Wrap" />
+                                                </StackPanel>
 
                                                 <Border
                                                     Padding="14"
@@ -1726,7 +1727,7 @@
                             FontSize="12"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             LineHeight="20"
-                            Text="1. 打开手机“设置 → 关于手机”，连续点击“版本号”7 次。&#x0a;2. 返回设置，进入“系统/其他设置 → 开发者选项”，打开“USB 调试”。&#x0a;3. 用数据线连接电脑，在手机上点“允许 USB 调试”。&#x0a;4. 如果提示未找到 adb，请先安装 Android SDK Platform-Tools。"
+                            Text="1. 打开手机“设置 → 关于手机”，连续点击“版本号”7 次。&#x0a;2. 返回设置，进入“系统/其他设置 → 开发者选项”，打开“USB 调试”。&#x0a;3. 用数据线连接电脑，在手机上点“允许 USB 调试”。&#x0a;4. 应用已内置 ADB，无需另行安装；若仍提示 ADB 不可用，点「重新检测」。"
                             TextWrapping="Wrap" />
                         <Button
                             x:Name="OpenDeveloperSettingsButton"

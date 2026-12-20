@@ -221,7 +221,8 @@ public sealed class MemecubService
     }
 
     // Returns true when added, false when the image already exists in the library.
-    public async Task<bool> SaveAsync(LibraryStore library, MemecubResult result, CancellationToken cancellationToken = default)
+    // groupId 为空表示保存到「未分组」，非空则直接归入对应分组。
+    public async Task<bool> SaveAsync(LibraryStore library, MemecubResult result, string? groupId = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(library);
         ArgumentNullException.ThrowIfNull(result);
@@ -253,7 +254,7 @@ public sealed class MemecubService
                 FilePath = path,
             });
             cancellationToken.ThrowIfCancellationRequested();
-            return await library.AddFromCacheAsync(cache, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { id }) > 0;
+            return await library.AddFromCacheAsync(cache, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { id }, groupId) > 0;
         }
         finally
         {

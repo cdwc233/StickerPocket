@@ -6,7 +6,7 @@
 ; 说明：StickerPocket 仅作项目名保留在仓库、exe 名与发布产物上，面向用户的界面一律用「表情口袋」。
 
 #define MyAppDisplayName "表情口袋"
-#define MyAppVersion "1.2.2"
+#define MyAppVersion "1.2.3"
 #define MyAppExeName "StickerPocket.App.exe"
 
 [Setup]
